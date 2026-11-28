@@ -1327,6 +1327,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         try {
             if(batch.original==null)throw new java.io.IOException("Nessun JPEG ricevuto");
             ImageSaver.Opts o=(ImageSaver.Opts)shot.meta.get("opts");
+            o.flashBurst=shot.flashBurst;o.flashFired=shot.flashFired;o.flashReported=shot.flashReported;
             ImageSaver.Result r=ImageSaver.saveFusion(this,batch,o,fileNoFor(shot,0),saved->ui.post(()->{fusionReport=saved.status;delivered(saved.uri,saved.thumb,false);hud.showToast(saved.status);}));
             ui.post(()->{fusionReport=r.status;delivered(r.uri,r.thumb,false);hud.showToast(r.status);});
         } catch(Exception|OutOfMemoryError ex) {

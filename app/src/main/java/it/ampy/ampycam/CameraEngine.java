@@ -88,7 +88,7 @@ public class CameraEngine {
         public final long id = System.nanoTime();
         public float frozenZoom = Float.NaN;
         public int flashStrength;
-        public boolean flashBurst,sequential; public volatile boolean cancelled; public int nextIndex;
+        public boolean flashBurst,sequential; public volatile boolean cancelled; public int nextIndex; public volatile int flashFired,flashReported;
         public final List<long[]> frames = new ArrayList<>(); // per frame: {expNs, iso} or {0, evOffsetIdx} for auto
         public boolean manual, raw, yuv, precapture; public int orientation, jpegQ = 95; public float evOffsetStops;
         public final Map<String, Object> meta = new HashMap<>();
@@ -613,6 +613,8 @@ public class CameraEngine {
                         Object[] t = (Object[]) r.getTag(); cb.onShutter((Shot) t[0], (Integer) t[1]);
                     }
                     @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult res) {
+                        Object[] tag=(Object[])r.getTag();Shot captured=(Shot)tag[0];
+                        if(captured.flashBurst){Integer state=res.get(CaptureResult.FLASH_STATE);if(state!=null){captured.flashReported++;if(state==CaptureResult.FLASH_STATE_FIRED||state==CaptureResult.FLASH_STATE_PARTIAL)captured.flashFired++;}}
                         Long ts = res.get(CaptureResult.SENSOR_TIMESTAMP);
                         if (ts != null) results.put(ts, res);
                         tryRaw();

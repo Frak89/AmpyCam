@@ -50,7 +50,7 @@ public final class ImageSaver {
         public String style = "standard"; public float aspect = 4 / 3f; public int quality = 95;
         public boolean portrait; public RectF subject; public int blur = 60; public String model = "AmpyCam";
         public String lens = ""; public String dial = "P"; public boolean mirror;
-        public float extraZoom = 1f, requestedZoom = 1f; public boolean enhance, preCropped; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none"; public int fused=1;
+        public float extraZoom = 1f, requestedZoom = 1f; public boolean enhance, preCropped, drizzle, flashBurst; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none"; public int fused=1;
     }
 
     private ImageSaver() { }
@@ -81,7 +81,7 @@ public final class ImageSaver {
         o.requestedFrames=batch.expected;o.receivedFrames=batch.received;
         try{
             MultiFrame.Fused fused=MultiFrame.merge(batch.frames,o.extraZoom);
-            o.fused=fused.count;o.preCropped=fused.superResolved;o.sourceW=fused.sourceW;o.sourceH=fused.sourceH;o.coverage=fused.coverage;
+            o.fused=fused.count;o.preCropped=fused.superResolved;o.drizzle=fused.superResolved;o.sourceW=fused.sourceW;o.sourceH=fused.sourceH;o.coverage=fused.coverage;
             bmp=fused.bitmap;
             refFile=File.createTempFile("ref_",".jpg",c.getCacheDir());
             try(FileOutputStream s=new FileOutputStream(refFile)){s.write(fused.reference);}
@@ -139,7 +139,7 @@ public final class ImageSaver {
             }catch(Exception ex){Log.w(TAG,"EXIF optional",ex);}
             Result r=new Result();r.name=(o.requestedFrames>1?(o.fused>=2?"AI_FUSION_":"AI_SINGLE_"):"")+name(fileNo,"JPG");
             r.uri=insert(c,out,r.name,"image/jpeg",true);
-            r.status=(o.requestedFrames>1?"FUSION "+o.fused+"/"+o.receivedFrames+"/"+o.requestedFrames+(o.preCropped?" · SR2×":" · DENOISE"):"SALVATA")+" · "+o.detailBackend;
+            r.status=(o.requestedFrames>1?"FUSION "+o.fused+"/"+o.receivedFrames+"/"+o.requestedFrames+(o.drizzle?" · SR2×":o.fused>=2?" · DENOISE":" · NO FUSION"):"SALVATA")+" · "+o.detailBackend+(o.flashBurst?" · FLASH "+o.flashFired+"/"+o.flashReported:"");
             try{r.thumb=thumb(out.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
             return r;
         }catch(Exception|OutOfMemoryError ex){
@@ -150,7 +150,7 @@ public final class ImageSaver {
     private static void stamp(ExifInterface e, Opts o, PictureStyle ps) {
         e.setAttribute(ExifInterface.TAG_SOFTWARE, "AmpyCam2 · " + ps.name + " · " + o.dial);
         e.setAttribute(ExifInterface.TAG_ARTIST, "AmpyCam");
-        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; frames=" + o.fused + "/" + o.receivedFrames + "/" + o.requestedFrames + "; source crop=" + o.sourceW + "x" + o.sourceH + "; SR2x=" + o.preCropped + "; coverage=" + o.coverage + "; restoration=" + o.detailBackend);
+        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; frames=" + o.fused + "/" + o.receivedFrames + "/" + o.requestedFrames + "; source crop=" + o.sourceW + "x" + o.sourceH + "; SR2x=" + o.drizzle + "; flash fired/reported=" + o.flashFired + "/" + o.flashReported + "; coverage=" + o.coverage + "; restoration=" + o.detailBackend);
     }
 
     private static final String[] TAGS = {
