@@ -104,6 +104,10 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private final LocalDetail.LiveGuide neuralGuide = new LocalDetail.LiveGuide();
     private String guideBackend = "AI INIT";
     private boolean fusionBusy;
+    private final ProgressiveDetail progressive = new ProgressiveDetail();
+    private android.widget.ImageView progressiveView;
+    private Bitmap progressiveBitmap;
+    private int renderGeneration;
     private android.graphics.RuntimeShader liveShader;
     private boolean shaderDisabled;
     private void updateLiveDetail(float gain) {
@@ -206,7 +210,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         st.save(pr);
         orient.disable();
         sm.unregisterListener(this);
-        analysing = false;
+        analysing = false; renderGeneration++; progressiveView.setVisibility(View.GONE);
         eng.close();
         opened = false;
         super.onPause();
@@ -293,6 +297,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             @Override public void onSurfaceTextureUpdated(SurfaceTexture s) { }
         });
         root.addView(tv, new FrameLayout.LayoutParams(1, 1));
+        progressiveView=new android.widget.ImageView(this);progressiveView.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);progressiveView.setAlpha(.40f);progressiveView.setVisibility(View.GONE);root.addView(progressiveView,new FrameLayout.LayoutParams(1,1));
         hud = new HudView(this, th);
         root.addView(hud, new FrameLayout.LayoutParams(-1, -1));
 
@@ -498,6 +503,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pw, ph);
         lp.topMargin = top; lp.leftMargin = (W - pw) / 2;
         tv.setLayoutParams(lp);
+        progressiveView.setLayoutParams(new FrameLayout.LayoutParams(lp));
         tv.post(this::updateZoomPreview);
         previewRect.set(lp.leftMargin, top, lp.leftMargin + pw, top + ph);
         // capture frame inside the preview (3:2 and 1:1 are cropped from 4:3)
@@ -830,6 +836,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         // Freeze only during asynchronous recording setup; track software zoom while recording.
         if (videoOut != null && !hud.recording) return;
         zoom = Math.max(info.minZoom, Math.min(1000f, z));
+        renderGeneration++; progressiveView.setVisibility(View.GONE);
         if (videoOut != null && hud.recording) {
             videoSuper |= zoom >= 5f;
             float factor = extraZoom();
@@ -1479,7 +1486,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             if (!analysing) return;
             ui.postDelayed(this, 180);
             if (analysisBusy || !tv.isAvailable() || previewRect.isEmpty() || fx.busy()) return;
-            int w = 200, h = Math.max(1, Math.round(200 * previewRect.height() / previewRect.width()));
+            final boolean render=zoom>=10f && !eng.isRecording(); final int generation=renderGeneration;
+            int w = render?320:200, h = Math.max(1, Math.round(w * previewRect.height() / previewRect.width()));
             Bitmap b;
             try { b = tv.getBitmap(w, h); } catch (Exception e) { return; }
             if (b == null) return;
@@ -1495,8 +1503,14 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                     float score = LocalDetail.guide(b, ax, ay);
                     float strength = neuralGuide.evaluate(getApplicationContext(), b, ax, ay);
                     String backend = neuralGuide.status();
+                    Bitmap accumulated=render?progressive.add(b,generation):null;
+                    int samples=progressive.samples;
                     ui.post(() -> {
-                        analysisBusy = false; guideScore = score; guideBackend = backend;
+                        if(accumulated!=null && analysing && generation==renderGeneration && zoom>=10f && !eng.isRecording()){
+                            progressiveBitmap=accumulated;progressiveView.setImageBitmap(accumulated);progressiveView.setVisibility(View.VISIBLE);
+                        }else {progressiveView.setVisibility(View.GONE);}
+
+                        analysisBusy = false; guideScore = score; guideBackend = backend+(render&&accumulated!=null?" · SPP "+samples:"");
                         updateSharpGuide(score); onAnalysis(o);
                         updateLiveDetail(zoom >= 2f ? strength : 0f);
                     });

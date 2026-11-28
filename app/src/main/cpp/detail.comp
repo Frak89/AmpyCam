@@ -1,0 +1,13 @@
+#version 450
+layout(local_size_x=16,local_size_y=16) in;
+layout(set=0,binding=0,std430) readonly buffer Source {uint px[];} src;
+layout(set=0,binding=1,std430) writeonly buffer Output {uint px[];} dst;
+layout(push_constant) uniform Params {int w;int h;int ow;int oh;} p;
+vec3 at(ivec2 q){q=clamp(q,ivec2(0),ivec2(p.w-1,p.h-1));uint c=src.px[q.y*p.w+q.x];return vec3((c>>16)&255u,(c>>8)&255u,c&255u);}
+float cubic(float x){x=abs(x);if(x<=1.)return (1.5*x-2.5)*x*x+1.;if(x<2.)return ((-.5*x+2.5)*x-4.)*x+2.;return 0.;}
+void main(){ivec2 o=ivec2(gl_GlobalInvocationID.xy);if(o.x>=p.ow||o.y>=p.oh)return;
+vec2 pos=(vec2(o)+.5)*vec2(p.w,p.h)/vec2(p.ow,p.oh)-.5;ivec2 q=ivec2(floor(pos));vec3 c=vec3(0);
+for(int y=-1;y<=2;y++)for(int x=-1;x<=2;x++)c+=at(q+ivec2(x,y))*cubic(pos.x-float(q.x+x))*cubic(pos.y-float(q.y+y));
+vec3 center=at(ivec2(round(pos)));ivec2 k=ivec2(round(pos));vec3 avg=(at(k+ivec2(1,0))+at(k-ivec2(1,0))+at(k+ivec2(0,1))+at(k-ivec2(0,1)))*.25;
+vec3 residual=center-avg;float edge=abs(dot(residual,vec3(.299,.587,.114)));c+=clamp(residual*(edge>3.? .18:-.08),vec3(-7),vec3(7));
+uvec3 u=uvec3(round(clamp(c,0.,255.)));dst.px[o.y*p.ow+o.x]=0xff000000u|(u.r<<16)|(u.g<<8)|u.b;}

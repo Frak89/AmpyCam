@@ -63,6 +63,16 @@ jobs:
         run: |
           pip install tensorflow-cpu==2.16.1
           python tools/train_detail.py
+      - name: Build Vulkan compute backend (arm64)
+        shell: bash
+        run: |
+          set -e
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          "$SDKMANAGER" 'ndk;27.2.12479018'
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
+          "$NDK/shader-tools/linux-x86_64/glslc" -O app/src/main/cpp/detail.comp -o app/src/main/assets/detail.spv
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" -std=c++17 -O3 -shared -fPIC -static-libstdc++ app/src/main/cpp/detail.cpp -lvulkan -o app/src/main/jniLibs/arm64-v8a/libampy_vulkan.so
       - name: Build APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
       - name: Rename APK

@@ -49,6 +49,16 @@ final class MultiFrame {
         }
         return n==0?Double.MAX_VALUE:e/n;
     }
+    private static double offset(double a,double b,double c){double d=a-2*b+c;return d>1e-6?Math.max(-.5,Math.min(.5,.5*(a-c)/d)):0;}
+    static int blend(int a,int b,float t){
+        int result=0xff000000;
+        for(int shift=0;shift<=16;shift+=8)result|=Math.round((a>>shift&255)*(1-t)+(b>>shift&255)*t)<<shift;
+        return result;
+    }
+    private static int bilinear(int[] a,int w,double x,double y){
+        int ix=(int)x,iy=(int)y,k=iy*w+ix;float fx=(float)(x-ix),fy=(float)(y-iy);
+        return blend(blend(a[k],a[k+1],fx),blend(a[k+w],a[k+w+1],fx),fy);
+    }
     static Fused merge(List<byte[]> frames,float zoom){
         if(frames.isEmpty())throw new IllegalArgumentException("No frames");
         List<Grid> grids=new ArrayList<>();int best=0;
@@ -60,8 +70,7 @@ final class MultiFrame {
         int rh=Math.min(h,Math.max(64,(int)Math.ceil(h/Math.max(1f,zoom)*1.25f)));
         // At native zoom, cap fusion area memory; use reference elsewhere.
         int left=(w-rw)/2,top=(h-rh)/2;
-        float[] rr=new float[rw*rh],gg=new float[rr.length],bb=new float[rr.length],ww=new float[rr.length];
-        for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){int q=j*rw+i,c=pixels[(j+top)*w+i+left];rr[q]=c>>16&255;gg[q]=c>>8&255;bb[q]=c&255;ww[q]=1;}
+        int[] merged=pixels.clone(); byte[] weights=new byte[rw*rh]; java.util.Arrays.fill(weights,(byte)1);
         Grid a=grids.get(best);int accepted=1;
         float span=Math.min(1f,Math.max(.18f,2.4f/Math.max(1f,zoom)));
         for(int k=0;k<frames.size();k++){
@@ -70,21 +79,24 @@ final class MultiFrame {
             double min=Double.MAX_VALUE;int dx=0,dy=0;
             for(int y=-9;y<=9;y++)for(int x=-9;x<=9;x++){double c=cost(a,g,x,y);if(c<min){min=c;dx=x;dy=y;}}
             if(min>Math.max(7,a.sharp*1.1)||Math.abs(dx)==9||Math.abs(dy)==9)continue;
-            double sx=dx*w*span/a.w,sy=dy*h*span/a.h;
+            double xm=cost(a,g,dx-1,dy),xp=cost(a,g,dx+1,dy),ym=cost(a,g,dx,dy-1),yp=cost(a,g,dx,dy+1);
+            double subx=offset(xm,min,xp),suby=offset(ym,min,yp);
+            double sx=(dx+subx)*w*span/a.w,sy=(dy+suby)*h*span/a.h;
             Bitmap b=decode(frames.get(k));try{
                 if(b.getWidth()!=w||b.getHeight()!=h)continue;
                 int[] src=new int[w*h];b.getPixels(src,0,w,0,0,w,h);accepted++;
                 for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){
-                    int x=(int)Math.round(i+left+sx),y=(int)Math.round(j+top+sy);
-                    if(x<0||x>=w||y<0||y>=h)continue;
-                    int c=src[y*w+x],refc=pixels[(j+top)*w+i+left],q=j*rw+i;
+                    double x=i+left+sx,y=j+top+sy;
+                    if(x<0||x>=w-1||y<0||y>=h-1)continue;
+                    int c=bilinear(src,w,x,y),at=(j+top)*w+i+left,refc=pixels[at],q=j*rw+i;
                     float diff=Math.abs(y(c)-y(refc));if(diff>24)continue;
+                    int count=weights[q]&255;
                     float weight=1f/(1f+diff/8f);
-                    rr[q]+=(c>>16&255)*weight;gg[q]+=(c>>8&255)*weight;bb[q]+=(c&255)*weight;ww[q]+=weight;
+                    merged[at]=blend(merged[at],c,weight/(count+weight));
+                    weights[q]=(byte)(count+1);
                 }
             }finally{b.recycle();}
         }
-        for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){int q=j*rw+i;pixels[(j+top)*w+i+left]=0xff000000|Math.round(rr[q]/ww[q])<<16|Math.round(gg[q]/ww[q])<<8|Math.round(bb[q]/ww[q]);}
-        Fused out=new Fused();out.bitmap=Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888);out.reference=frames.get(best);out.count=accepted;return out;
+        Fused out=new Fused();out.bitmap=Bitmap.createBitmap(merged,w,h,Bitmap.Config.ARGB_8888);out.reference=frames.get(best);out.count=accepted;return out;
     }
 }

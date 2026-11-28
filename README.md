@@ -9,3 +9,6 @@ Experimental Android fork of AmpyCam 1.1.0. Separate application ID and DCIM fol
 
 ## Beta 2
 Experimental 1000×, bounded 64 MiB JPEG burst buffer, 3/5/6/8 captures in normal single JPEG mode, sharpest-frame selection, translation registration and robust weighted averaging; not a panorama or guaranteed super-resolution. RAW/AEB/flash/night modes retain their own pipelines. Original JPEG saved before processing; generated JPEG saved separately. Live AI status shows successful inference count and last latency, not verified TPU execution.
+
+## Beta 3
+Native Vulkan compute (arm64) Catmull–Rom resampling and bounded edge restoration for final JPEG; fallback CPU. Subpixel translation estimate and bilinear registration in RAM fusion. Progressive viewfinder blends up to 8 stable preview samples, resets on movement/zoom, and overlays only at 10×+ outside recording. GPU preview shader remains independent. This is temporal denoising, not Blender ray tracing or full per-frame neural reconstruction; actual device performance is unverified.

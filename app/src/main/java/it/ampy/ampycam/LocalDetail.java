@@ -48,7 +48,13 @@ final class LocalDetail {
         int tw=Math.max(1,Math.round(w*Math.min(1f,3072f/Math.max(w,h))));
         int th=Math.max(1,Math.round(h*Math.min(1f,3072f/Math.max(w,h))));
         tw=Math.max(tw,work.getWidth()); th=Math.max(th,work.getHeight());
-        Bitmap up=Bitmap.createScaledBitmap(work,tw,th,true);
+        Bitmap up=VulkanDetail.resize(c,work,tw,th);
+        if(up!=null){
+            if(up!=work)work.recycle();
+            o.detailBackend=("none".equals(o.detailBackend)?"":o.detailBackend+" + ")+"Vulkan";
+            return up;
+        }
+        up=Bitmap.createScaledBitmap(work,tw,th,true);
         if(up!=work)work.recycle();
         Bitmap out=sharpen(up);
         if(out!=up)up.recycle();
