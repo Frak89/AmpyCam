@@ -122,6 +122,9 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         } catch (RuntimeException e) { shaderDisabled=true; tv.setRenderEffect(null); }
     }
     private float videoExtra = 1f;
+    private long videoClockNs;
+    private boolean videoSuper;
+    private final List<SuperVideo.ZoomKey> videoKeys = new ArrayList<>();
     private boolean videoExporting;
     private float extraZoom() { return info == null ? 1f : Math.max(1f, zoom / Math.max(1f, info.maxZoom)); }
     private void updateZoomPreview() {
@@ -823,11 +826,19 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
 
     private void setZoom(float z, boolean animateChip) {
         if (info == null) return;
-        // The recording crop is fixed for accurate output framing. Hardware zoom can vary below its limit.
-        if (videoOut != null && (videoExtra > 1f || z > info.maxZoom)) {
-            hud.showToast("CROP VIDEO BLOCCATO DURANTE REC"); return;
-        }
+        // Freeze only during asynchronous recording setup; track software zoom while recording.
+        if (videoOut != null && !hud.recording) return;
         zoom = Math.max(info.minZoom, Math.min(100f, z));
+        if (videoOut != null && hud.recording) {
+            videoSuper |= zoom >= 5f;
+            float factor = extraZoom();
+            if (Math.abs(factor - videoExtra) > .001f) {
+                long time = Math.max(0L,(SystemClock.elapsedRealtimeNanos()-videoClockNs)/1000L);
+                videoKeys.add(new SuperVideo.ZoomKey(time,factor));
+                videoExtra = factor;
+                videoSuper |= factor > 1.001f;
+            }
+        }
         updateZoomPreview();
         updateSharpGuide(guideScore);
         push();
@@ -1173,6 +1184,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             try {
                 int no = pr.nextFileNumber();
                 videoExtra = extraZoom();
+                videoSuper = zoom >= 5f || videoExtra > 1.001f;
+                videoKeys.clear();
                 videoOut = ImageSaver.newVideo(this, no);
                 CameraEngine.VideoSpec v = new CameraEngine.VideoSpec();
                 List<Size> sizes = CameraEngine.videoSizes(info);
@@ -1318,6 +1331,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         ui.post(() -> {
             if (started) {
                 hud.recording = true; hud.recStart = SystemClock.uptimeMillis();
+                videoClockNs=SystemClock.elapsedRealtimeNanos();
+                videoKeys.clear(); videoKeys.add(new SuperVideo.ZoomKey(0,videoExtra));
                 shutter.setState(Widgets.Shutter.REC);
             } else {
                 hud.recording = false;
@@ -1325,16 +1340,19 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                 if (videoOut != null) {
                     Object[] out = videoOut; videoOut = null;
                     Uri u = (Uri) out[0];
-                    final float crop = videoExtra; videoExtra = 1f;
-                    videoExporting = crop > 1.001f;
+                    final boolean enhance = videoSuper;
+                    final List<SuperVideo.ZoomKey> keys = new ArrayList<>(videoKeys);
+                    if (keys.isEmpty()) keys.add(new SuperVideo.ZoomKey(0,videoExtra));
+                    videoExtra = 1f; videoKeys.clear();
+                    videoExporting = enhance;
                     saver.execute(() -> {
                         ImageSaver.finishVideo(this, u, (ParcelFileDescriptor) out[1], true);
                         Bitmap b = ImageSaver.videoThumb(this, u);
                         ui.post(() -> {
                             delivered(u, b, true);
-                            if (crop > 1.001f) {
+                            if (enhance) {
                                 hud.showToast("SUPER VIDEO · EXPORT GPU");
-                                SuperVideo.export(this, u, crop, (enhanced, error) -> {
+                                SuperVideo.export(this, u, keys, (enhanced, error) -> {
                                     videoExporting = false;
                                     if (enhanced == null) { hud.showToast("EXPORT FALLITO · ORIGINALE SALVO"); return; }
                                     saver.execute(() -> {

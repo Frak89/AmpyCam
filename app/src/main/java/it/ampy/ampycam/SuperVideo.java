@@ -18,15 +18,25 @@ import androidx.media3.transformer.Transformer;
 import java.io.File;
 import java.util.Collections;
 import java.util.Arrays;
+import java.util.List;
 
 /** GPU center crop, encoded after recording; original and its audio are preserved. */
 @UnstableApi final class SuperVideo {
     interface Done { void result(Uri uri,Exception error); }
-    static void export(Context context,Uri original,float factor,Done done){
+    static final class ZoomKey {
+        final long timeUs; final float factor;
+        ZoomKey(long timeUs,float factor){this.timeUs=timeUs;this.factor=factor;}
+    }
+    private static float factorAt(List<ZoomKey> keys,long timeUs){
+        int lo=0,hi=keys.size()-1;
+        while(lo<hi){int mid=(lo+hi+1)/2;if(keys.get(mid).timeUs<=timeUs)lo=mid;else hi=mid-1;}
+        return keys.get(lo).factor;
+    }
+    static void export(Context context,Uri original,List<ZoomKey> keys,Done done){
         Context c=context.getApplicationContext();
         File file=new File(c.getCacheDir(),"super_"+System.nanoTime()+".mp4");
         try {
-            MatrixTransformation zoom=timeUs->{Matrix m=new Matrix();m.setScale(factor,factor);return m;};
+            MatrixTransformation zoom=timeUs->{Matrix m=new Matrix();float factor=factorAt(keys,timeUs);m.setScale(factor,factor);return m;};
             EditedMediaItem item=new EditedMediaItem.Builder(MediaItem.fromUri(original))
                 .setEffects(new Effects(Collections.emptyList(),Arrays.<Effect>asList(zoom, new SeparableConvolution(){
                     private final ConvolutionFunction1D kernel=new ConvolutionFunction1D(){
