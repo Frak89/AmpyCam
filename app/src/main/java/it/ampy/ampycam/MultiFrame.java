@@ -13,7 +13,7 @@ final class MultiFrame {
         Batch(int n){expected=n;}
         void add(byte[] jpeg){if(jpeg!=null&&jpeg.length>0&&(frames.isEmpty()||bytes+jpeg.length<=64L*1024*1024)){frames.add(jpeg);bytes+=jpeg.length;}}
     }
-    static final class Fused { Bitmap bitmap; byte[] reference; int count; }
+    static final class Fused { Bitmap bitmap; byte[] reference; int count; boolean superResolved; float coverage; int sourceW,sourceH; }
     static Bitmap decode(byte[] jpeg){
         BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;
         BitmapFactory.decodeByteArray(jpeg,0,jpeg.length,b);
@@ -59,6 +59,46 @@ final class MultiFrame {
         int ix=(int)x,iy=(int)y,k=iy*w+ix;float fx=(float)(x-ix),fy=(float)(y-iy);
         return blend(blend(a[k],a[k+1],fx),blend(a[k+w],a[k+w+1],fx),fy);
     }
+    // Deposit actual displaced sensor samples onto a 2x lattice; interpolate holes
+    // from the robust native-resolution stack, rather than inventing measurements.
+    private static final class Drizzle {
+        final int w,h,cw,ch,ow,oh,left,top; final int[] ref;
+        final float[] red,green,blue,weight; boolean diverse; float coverage;
+        Drizzle(int[] p,int w,int h,int cw,int ch){
+            this.w=w;this.h=h;this.cw=cw;this.ch=ch;ref=p;ow=cw*2;oh=ch*2;left=(w-cw)/2;top=(h-ch)/2;
+            red=new float[ow*oh];green=new float[red.length];blue=new float[red.length];weight=new float[red.length];add(p,0,0);
+        }
+        void add(int[] src,double sx,double sy){
+            if(Math.abs(sx-Math.rint(sx))>.18||Math.abs(sy-Math.rint(sy))>.18)diverse=true;
+            int x0=Math.max(0,(int)Math.floor(left+sx)-1),x1=Math.min(w-1,(int)Math.ceil(left+cw+sx));
+            int y0=Math.max(0,(int)Math.floor(top+sy)-1),y1=Math.min(h-1,(int)Math.ceil(top+ch+sy));
+            for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
+                double rx=x-sx,ry=y-sy;
+                if(rx<0||ry<0||rx>=w-1||ry>=h-1)continue;
+                int c=src[y*w+x],a=bilinear(ref,w,rx,ry);float diff=Math.abs(MultiFrame.y(c)-MultiFrame.y(a));
+                if(diff>22)continue;
+                double hx=(rx-left)*2+.5,hy=(ry-top)*2+.5;
+                int ix=(int)Math.floor(hx),iy=(int)Math.floor(hy);
+                for(int dy=0;dy<=1;dy++)for(int dx=0;dx<=1;dx++){
+                    int xx=ix+dx,yy=iy+dy;if(xx<0||yy<0||xx>=ow||yy>=oh)continue;
+                    float wt=(float)(Math.max(0,1-Math.abs(hx-xx))*Math.max(0,1-Math.abs(hy-yy)))/(1+diff/10);
+                    int k=yy*ow+xx;red[k]+=(c>>16&255)*wt;green[k]+=(c>>8&255)*wt;blue[k]+=(c&255)*wt;weight[k]+=wt;
+                }
+            }
+        }
+        Bitmap finish(int[] merged){
+            int[] out=new int[ow*oh];int covered=0;
+            for(int y=0;y<oh;y++)for(int x=0;x<ow;x++){
+                int k=y*ow+x;double rx=Math.max(0,Math.min(w-1.001,left+(x-.5)/2)),ry=Math.max(0,Math.min(h-1.001,top+(y-.5)/2));
+                int base=bilinear(merged,w,rx,ry);
+                if(weight[k]>.08f){
+                    int actual=0xff000000|Math.round(red[k]/weight[k])<<16|Math.round(green[k]/weight[k])<<8|Math.round(blue[k]/weight[k]);
+                    out[k]=blend(base,actual,Math.min(.85f,weight[k]));covered++;
+                }else out[k]=base;
+            }
+            coverage=covered/(float)out.length;return Bitmap.createBitmap(out,ow,oh,Bitmap.Config.ARGB_8888);
+        }
+    }
     static Fused merge(List<byte[]> frames,float zoom){
         if(frames.isEmpty())throw new IllegalArgumentException("No frames");
         List<Grid> grids=new ArrayList<>();int best=0;
@@ -71,6 +111,8 @@ final class MultiFrame {
         // At native zoom, cap fusion area memory; use reference elsewhere.
         int left=(w-rw)/2,top=(h-rh)/2;
         int[] merged=pixels.clone(); byte[] weights=new byte[rw*rh]; java.util.Arrays.fill(weights,(byte)1);
+        int cw=Math.max(1,Math.round(w/Math.max(1f,zoom))),ch=Math.max(1,Math.round(h/Math.max(1f,zoom)));
+        Drizzle sr=zoom>=2f&&Math.max(cw,ch)<=768&&Math.min(cw,ch)>=4?new Drizzle(pixels,w,h,cw,ch):null;
         Grid a=grids.get(best);int accepted=1;
         float span=Math.min(1f,Math.max(.18f,2.4f/Math.max(1f,zoom)));
         for(int k=0;k<frames.size();k++){
@@ -84,7 +126,7 @@ final class MultiFrame {
             double sx=(dx+subx)*w*span/a.w,sy=(dy+suby)*h*span/a.h;
             Bitmap b=decode(frames.get(k));try{
                 if(b.getWidth()!=w||b.getHeight()!=h)continue;
-                int[] src=new int[w*h];b.getPixels(src,0,w,0,0,w,h);accepted++;
+                int[] src=new int[w*h];b.getPixels(src,0,w,0,0,w,h);int used=0;
                 for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){
                     double x=i+left+sx,y=j+top+sy;
                     if(x<0||x>=w-1||y<0||y>=h-1)continue;
@@ -93,10 +135,14 @@ final class MultiFrame {
                     int count=weights[q]&255;
                     float weight=1f/(1f+diff/8f);
                     merged[at]=blend(merged[at],c,weight/(count+weight));
-                    weights[q]=(byte)(count+1);
+                    weights[q]=(byte)(count+1);used++;
                 }
+                if(used>=Math.max(4,rw*rh/4)){accepted++;if(sr!=null)sr.add(src,sx,sy);}
             }finally{b.recycle();}
         }
-        Fused out=new Fused();out.bitmap=Bitmap.createBitmap(merged,w,h,Bitmap.Config.ARGB_8888);out.reference=frames.get(best);out.count=accepted;return out;
+        Fused out=new Fused();out.reference=frames.get(best);out.count=accepted;out.sourceW=cw;out.sourceH=ch;
+        if(sr!=null&&accepted>=2&&sr.diverse){out.bitmap=sr.finish(merged);out.superResolved=true;out.coverage=sr.coverage;}
+        else out.bitmap=Bitmap.createBitmap(merged,w,h,Bitmap.Config.ARGB_8888);
+        return out;
     }
 }

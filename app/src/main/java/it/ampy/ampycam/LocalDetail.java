@@ -30,7 +30,8 @@ final class LocalDetail {
     }
     static Bitmap restore(Context c,Bitmap source,ImageSaver.Opts o) {
         int w=source.getWidth(),h=source.getHeight();
-        int cw=Math.max(1,Math.round(w/o.extraZoom)),ch=Math.max(1,Math.round(h/o.extraZoom));
+        float cropZoom=o.preCropped?1f:o.extraZoom;
+        int cw=Math.max(1,Math.round(w/cropZoom)),ch=Math.max(1,Math.round(h/cropZoom));
         Bitmap crop=Bitmap.createBitmap(source,(w-cw)/2,(h-ch)/2,cw,ch);
         if(crop!=source)source.recycle();
         float s=Math.min(1f,768f/Math.max(cw,ch));
@@ -45,8 +46,9 @@ final class LocalDetail {
             Bitmap neural=neural(c,work,o);
             if(neural!=work){work.recycle();work=neural;}
         }
-        int tw=Math.max(1,Math.round(w*Math.min(1f,3072f/Math.max(w,h))));
-        int th=Math.max(1,Math.round(h*Math.min(1f,3072f/Math.max(w,h))));
+        float targetScale=o.preCropped?3072f/Math.max(w,h):Math.min(1f,3072f/Math.max(w,h));
+        int tw=Math.max(1,Math.round(w*targetScale));
+        int th=Math.max(1,Math.round(h*targetScale));
         tw=Math.max(tw,work.getWidth()); th=Math.max(th,work.getHeight());
         Bitmap up=VulkanDetail.resize(c,work,tw,th);
         if(up!=null){

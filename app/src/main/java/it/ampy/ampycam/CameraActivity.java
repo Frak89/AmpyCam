@@ -104,6 +104,9 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private final LocalDetail.LiveGuide neuralGuide = new LocalDetail.LiveGuide();
     private String guideBackend = "AI INIT";
     private boolean fusionBusy;
+    private boolean flashBoost;
+    private long lastBoostMs;
+    private String fusionReport="FUSION READY";
     private final ProgressiveDetail progressive = new ProgressiveDetail();
     private android.widget.ImageView progressiveView;
     private Bitmap progressiveBitmap;
@@ -141,7 +144,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private void updateSharpGuide(float score) {
         if (sharpGuide == null || info == null) return;
         sharpGuide.setText(String.format(Locale.US, "%.1f×  |  Camera %.1f×  |  Crop %.1f×  |  Focus %d/100 · %s",
-                zoom, Math.min(zoom, info.maxZoom), extraZoom(), Math.round(score), guideBackend));
+                zoom, Math.min(zoom, info.maxZoom), extraZoom(), Math.round(score), guideBackend)+"\n"+fusionReport);
         sharpGuide.setTextColor(score >= 65 ? 0xff77efb4 : score >= 35 ? 0xffffce72 : 0xffe6e9f1);
     }
     private Uri lastUri; private boolean lastIsVideo;
@@ -307,6 +310,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(8), dp(6), dp(8), dp(6));
         flashChip = chip("", v -> { st.flash = (st.flash + 1) % 4; if (info != null && !info.flash && st.flash != 0) { st.flash = 0; hud.showToast("NESSUN FLASH SU QUESTA FOTOCAMERA"); } push(); refresh(); });
+        flashChip.setOnLongClickListener(v->{flashBoost=!flashBoost;if(flashBoost)st.flash=CamState.FL_ON;push();refresh();hud.showToast(flashBoost?"FLASH BOOST · LIMITE HAL":"FLASH BOOST OFF");return true;});
         driveChip = chip("", v -> pick("DRIVE / AUTOSCATTO", CamState.DRIVE_NAMES, st.drive, i -> { st.drive = i; refresh(); }));
         aspectChip = chip("", v -> { if (st.mode == CamState.M_VIDEO) return; st.aspect = (st.aspect + 1) % 4; reconfigure(); });
         fxChip = chip("", v -> pickFx());
@@ -531,7 +535,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private double shutterSec() { return st.shutter; }
 
     private void refresh() {
-        flashChip.setText(new String[]{"⚡ OFF", "⚡ A", "⚡ ON", "☀ T"}[st.flash]);
+        flashChip.setText(flashBoost&&st.flash==CamState.FL_ON?"⚡ BOOST":new String[]{"⚡ OFF", "⚡ A", "⚡ ON", "☀ T"}[st.flash]);
         driveChip.setText(CamState.DRIVE_ICONS[st.drive] + (st.intervalSec > 0 ? " ∞" + st.intervalSec + "s" : ""));
         aspectChip.setText(st.mode == CamState.M_VIDEO ? "16:9" : CamState.ASPECT_NAMES[st.aspect]);
         int fi = 0; for (int i = 0; i < ShutterFx.PHOTO_KEYS.length; i++) if (ShutterFx.PHOTO_KEYS[i].equals(st.fx)) fi = i;
@@ -1130,6 +1134,14 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         shot.jpegQ = st.jpegQ;
         shot.raw = wantRaw() && info.raw && extraZoom() <= 1f;
         shot.precapture = info.flash && (st.flash == CamState.FL_ON || st.flash == CamState.FL_AUTO) && st.mode != CamState.M_NIGHT;
+        if(flashBoost&&info.flash&&st.flash==CamState.FL_ON&&st.mode==CamState.M_PHOTO&&st.drive==CamState.DR_SINGLE){
+            long now=android.os.SystemClock.elapsedRealtime();
+            android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+            if((lastBoostMs!=0&&now-lastBoostMs<2500)||(Build.VERSION.SDK_INT>=29&&pm!=null&&pm.getCurrentThermalStatus()>=android.os.PowerManager.THERMAL_STATUS_MODERATE)){hud.showToast("FLASH BOOST · RAFFREDDAMENTO");return;}
+            lastBoostMs=now;
+            if(Build.VERSION.SDK_INT>=35){Integer max=info.cc.get(CameraCharacteristics.FLASH_SINGLE_STRENGTH_MAX_LEVEL);Integer torch=info.cc.get(CameraCharacteristics.FLASH_TORCH_STRENGTH_MAX_LEVEL);if(max!=null&&max>1&&torch!=null&&torch>1&&info.cc.getAvailableCaptureRequestKeys().contains(CaptureRequest.FLASH_STRENGTH_LEVEL))shot.flashStrength=max;}
+            hud.showToast(shot.flashStrength>0?"FLASH BOOST · LIVELLO "+shot.flashStrength:"FLASH STANDARD · HAL NON SUPPORTA BOOST");
+        }
         int d = st.effDial();
         boolean tvMode = d == CamState.D_TV || d == CamState.D_M;
         long baseExp = tvMode ? (long) (st.shutter * 1e9) : lastExp;
@@ -1169,11 +1181,12 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             long[] exp=shot.frames.get(0);
             for(int i=1;i<n;i++)shot.frames.add(exp.clone());
             shot.meta.put("fusion",new MultiFrame.Batch(n));
-            fusionBusy=true;
+            fusionBusy=true; fusionReport="FUSION 0/"+n;
             hud.showToast("FUSION · "+n+" SCATTI");
             ui.postDelayed(()->{if(!saver.isShutdown())saver.execute(()->finishFusion(shot));},25000);
         }
-        if (o.extraZoom > 1f) { o.portrait = false; hud.showToast("SUPER ZOOM · JPEG ELABORATO"); }
+        if(shot.meta.get("fusion")==null)fusionReport=shot.precapture?"FUSION OFF · FLASH":shot.raw?"FUSION OFF · RAW":"FUSION OFF · MODALITA";
+        if (o.extraZoom > 1f) { o.portrait = false; }
         if (o.portrait) o.subject = mainFace();
         shot.meta.put("opts", o);
         if (withFx) {
@@ -1310,7 +1323,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             if(batch.original==null)throw new java.io.IOException("Nessun JPEG ricevuto");
             ImageSaver.Opts o=(ImageSaver.Opts)shot.meta.get("opts");
             ImageSaver.Result r=ImageSaver.saveFusion(this,batch,o,fileNoFor(shot,0));
-            ui.post(()->{delivered(r.uri,r.thumb,false);hud.showToast(r.status);});
+            ui.post(()->{fusionReport=r.status;delivered(r.uri,r.thumb,false);hud.showToast(r.status);});
         } catch(Exception|OutOfMemoryError ex) {
             android.util.Log.e("AmpyCam2","Fusion",ex);
             ui.post(()->hud.showToast("FUSION FALLITA · CONTROLLA ORIGINALE"));
@@ -1328,7 +1341,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                         ui.post(()->{delivered(batch.original.uri,batch.original.thumb,false);hud.showToast("ORIGINALE SALVO · FUSION");});
                     }
                     batch.add(jpeg);
-                    if(++batch.received>=batch.expected)finishFusion(shot);
+                    int received=++batch.received;ui.post(()->fusionReport="FUSION "+received+"/"+batch.expected+" · RAM");
+                    if(received>=batch.expected)finishFusion(shot);
                 }catch(Exception|OutOfMemoryError ex){android.util.Log.e("AmpyCam2","Burst",ex);finishFusion(shot);}
             });
             return;

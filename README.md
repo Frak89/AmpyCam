@@ -12,3 +12,6 @@ Experimental 1000×, bounded 64 MiB JPEG burst buffer, 3/5/6/8 captures in norma
 
 ## Beta 3
 Native Vulkan compute (arm64) Catmull–Rom resampling and bounded edge restoration for final JPEG; fallback CPU. Subpixel translation estimate and bilinear registration in RAM fusion. Progressive viewfinder blends up to 8 stable preview samples, resets on movement/zoom, and overlays only at 10×+ outside recording. GPU preview shader remains independent. This is temporal denoising, not Blender ray tracing or full per-frame neural reconstruction; actual device performance is unverified.
+
+## Beta 4
+Long-press flash chip to opt in to single-flash boost (normal photo/single mode only), API 35 advertised single strength, 2.5 s app cooldown and thermal guard; no driver overrides, no microsecond timing or electrical overdrive. Unsupported devices use normal HAL flash. Fusion displays accepted/received/requested counts, explicit skip reason, distinct FUSION_ output, EXIF crop dimensions and 2x drizzle sample coverage. Experimental 2x reconstruction only for sufficiently small crops with subpixel diversity; no guaranteed resolution gain.

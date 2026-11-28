@@ -87,6 +87,7 @@ public class CameraEngine {
     public static final class Shot {
         public final long id = System.nanoTime();
         public float frozenZoom = Float.NaN;
+        public int flashStrength;
         public final List<long[]> frames = new ArrayList<>(); // per frame: {expNs, iso} or {0, evOffsetIdx} for auto
         public boolean manual, raw, yuv, precapture; public int orientation, jpegQ = 95; public float evOffsetStops;
         public final Map<String, Object> meta = new HashMap<>();
@@ -536,6 +537,13 @@ public class CameraEngine {
 
     /* ------------------------------------------------------------------ stills */
 
+    private void applyFlashBoost(CaptureRequest.Builder b,int strength){
+        if(android.os.Build.VERSION.SDK_INT<35||strength<=0)return;
+        b.set(CaptureRequest.CONTROL_AE_MODE,CameraMetadata.CONTROL_AE_MODE_ON);
+        b.set(CaptureRequest.CONTROL_AE_LOCK,false);
+        b.set(CaptureRequest.FLASH_MODE,CameraMetadata.FLASH_MODE_SINGLE);
+        b.set(CaptureRequest.FLASH_STRENGTH_LEVEL,strength);
+    }
     public void capture(Shot shot) {
         if (h == null) return;
         if (shot.precapture && !ctl.aeManual) {
@@ -543,9 +551,16 @@ public class CameraEngine {
             h.post(() -> {
                 try {
                     if (session != null && preview != null) {
-                        preview.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_START);
-                        session.capture(preview.build(), previewCb, h);
-                        preview.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
+                        if(shot.flashStrength>0){
+                            CaptureRequest.Builder pre=dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                            pre.addTarget(previewSurface);apply(pre,ctl,false);applyFlashBoost(pre,shot.flashStrength);
+                            pre.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER,CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_START);
+                            session.capture(pre.build(),previewCb,h);
+                        }else{
+                            preview.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_START);
+                            session.capture(preview.build(), previewCb, h);
+                            preview.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
+                        }
                     }
                 } catch (Exception e) { Log.w(TAG, "precapture", e); }
             });
@@ -573,6 +588,7 @@ public class CameraEngine {
                         b.set(CaptureRequest.SENSOR_SENSITIVITY, (int) Math.max(info.minIso, Math.min(info.maxIso, f[1])));
                         b.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(f[0], 33_333_333L));
                     }
+                    if(shot.flashStrength>0)applyFlashBoost(b,shot.flashStrength);
                     if (!shot.yuv) {
                         b.set(CaptureRequest.JPEG_ORIENTATION, shot.orientation);
                         b.set(CaptureRequest.JPEG_QUALITY, (byte) shot.jpegQ);
