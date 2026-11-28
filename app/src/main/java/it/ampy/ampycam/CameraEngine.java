@@ -65,7 +65,7 @@ public class CameraEngine {
         public float minZoom = 1, maxZoom = 1;
         public long minExp = 100000, maxExp = 1000000000L;
         public int minIso = 50, maxIso = 3200;
-        public float minFocus = 0; public boolean manualSensor, raw, flash, faceDetect, zoomRatioApi;
+        public float minFocus = 0; public boolean manualSensor, raw, flash, faceDetect, zoomRatioApi, macroAf;
         public int evMin = -12, evMax = 12; public Rational evStep = new Rational(1, 6);
         public float[] apertures = {1.85f}, focals = {6.8f};
         public SizeF sensorMm; public Rect active; public int sensorOrientation = 90;
@@ -78,7 +78,7 @@ public class CameraEngine {
     public static final class Controls {
         public boolean aeManual; public long expNs = 8000000; public int iso = 100; public int evIdx; public boolean aeLock;
         public int flash; public int wb; public RggbChannelVector wbGains;
-        public int af = CamState.AF_SERVO; public float focus; public MeteringRectangle[] afRegions, aeRegions;
+        public int af = CamState.AF_SERVO; public float focus; public boolean macro; public MeteringRectangle[] afRegions, aeRegions;
         public float zoom = 1; public boolean faces = true; public boolean video; public boolean stab = true; public boolean sharp = true;
         public boolean night;
     }
@@ -213,6 +213,7 @@ public class CameraEngine {
         Integer maxAnalog = c.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY);
         Float mf = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
         i.minFocus = mf == null ? 0 : mf;
+        int[] afModes=c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);if(afModes!=null)for(int mode:afModes)if(mode==CameraMetadata.CONTROL_AF_MODE_MACRO)i.macroAf=true;
         Range<Integer> evr = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
         if (evr != null) { i.evMin = evr.getLower(); i.evMax = evr.getUpper(); }
         Rational st = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
@@ -359,7 +360,7 @@ public class CameraEngine {
         Controls old = ctl;
         ctl = c;
         if (h == null) return;
-        boolean afChanged = old == null || old.af != c.af || old.video != c.video;
+        boolean afChanged = old == null || old.af != c.af || old.video != c.video || old.macro != c.macro;
         h.post(() -> {
             if (session == null || preview == null) return;
             try {
@@ -500,6 +501,8 @@ public class CameraEngine {
         if (c.af == CamState.AF_MF && info.minFocus > 0) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF);
             b.set(CaptureRequest.LENS_FOCUS_DISTANCE, Math.max(0, Math.min(info.minFocus, c.focus)));
+        } else if(c.macro&&info.macroAf){
+            b.set(CaptureRequest.CONTROL_AF_MODE,CameraMetadata.CONTROL_AF_MODE_MACRO);
         } else if ((tapLock || c.af == CamState.AF_ONESHOT) && info.minFocus > 0) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO);
         } else {

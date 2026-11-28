@@ -152,11 +152,16 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private boolean videoSuper;
     private final List<SuperVideo.ZoomKey> videoKeys = new ArrayList<>();
     private boolean videoExporting;
+    private boolean macro;
+    private TextView macroChip;
+    private float cameraZoom(){return info==null?1f:Math.max(info.minZoom,Math.min(info.maxZoom,zoom));}
+    private boolean wideSim(){return info!=null&&zoom<info.minZoom-.001f;}
     private float extraZoom() { return info == null ? 1f : Math.max(1f, zoom / Math.max(1f, info.maxZoom)); }
     private void updateZoomPreview() {
         if (tv == null || tv.getWidth() == 0) return;
         android.graphics.Matrix m = new android.graphics.Matrix();
-        m.setScale(extraZoom(), extraZoom(), tv.getWidth()/2f, tv.getHeight()/2f);
+        float display=wideSim()?Math.max(.15f,zoom/info.minZoom):extraZoom();
+        m.setScale(display, display, tv.getWidth()/2f, tv.getHeight()/2f);
         tv.setTransform(m);
         updateZoomMap();
     }
@@ -171,14 +176,14 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         if(fusion){int sample=1;while(Math.max(w,h)/sample>3072)sample*=2;w=Math.max(1,w/sample);h=Math.max(1,h/sample);}
         float a=CamState.ASPECT[st.aspect];
         if(!video){if(w>=h){if(w/(float)h>a)w=Math.round(h*a);else h=Math.round(w/a);}else{if(h/(float)w>a)h=Math.round(w*a);else w=Math.round(h/a);}}
-        hud.zoomTotal=zoom;hud.zoomCamera=Math.min(zoom,info.maxZoom);hud.zoomExtra=extraZoom();hud.zoomSampleW=w;hud.zoomSampleH=h;hud.zoomNativeW=nativeW;hud.zoomNativeH=nativeH;
+        hud.zoomTotal=zoom;hud.zoomCamera=cameraZoom();hud.zoomWideSim=wideSim();hud.zoomExtra=extraZoom();hud.zoomSampleW=w;hud.zoomSampleH=h;hud.zoomNativeW=nativeW;hud.zoomNativeH=nativeH;
         hud.zoomCropW=Math.max(1,Math.round(w/extraZoom()));hud.zoomCropH=Math.max(1,Math.round(h/extraZoom()));hud.zoomVideo=video;hud.invalidate();
     }
     private void updateSharpGuide(float score) {
         if (sharpGuide == null || info == null) return;
         updateZoomMap();
         sharpGuide.setText(String.format(Locale.US, "%.1f×  |  Camera %.1f×  |  Crop %.1f×  |  Focus %d/100 · %s",
-                zoom, Math.min(zoom, info.maxZoom), extraZoom(), Math.round(score), guideBackend)+"\n"+fusionReport);
+                zoom, cameraZoom(), extraZoom(), Math.round(score), guideBackend)+(wideSim()?" · SIM WIDE (NO FOV)":"")+(macro?" · MACRO":"")+"\n"+fusionReport);
         sharpGuide.setTextColor(score >= 65 ? 0xff77efb4 : score >= 35 ? 0xffffce72 : 0xffe6e9f1);
     }
     private Uri lastUri; private boolean lastIsVideo;
@@ -250,7 +255,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         st.save(pr);
         orient.disable();
         sm.unregisterListener(this);
-        analysing = false; renderGeneration++; progressiveView.setVisibility(View.GONE);
+        analysing = false; renderGeneration++; progressiveView.setVisibility(View.GONE);hud.clearZoomSample();
         if(activeFusion!=null&&!saver.isShutdown()){CameraEngine.Shot closing=activeFusion;eng.cancelSequence(closing);saver.execute(()->finishFusion(closing));}
         eng.close();
         opened = false;
@@ -352,13 +357,14 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         topBar.setPadding(dp(8), dp(6), dp(8), dp(6));
         flashChip = chip("", v -> { new android.app.AlertDialog.Builder(this).setTitle("FLASH").setItems(new String[]{"OFF","AUTO","ON","TORCIA","BURST · 2 SCATTI"},(dlg,k)->{flashBoost=k==4;st.flash=flashBoost?CamState.FL_ON:k;if(info!=null&&!info.flash&&st.flash!=0){st.flash=0;flashBoost=false;hud.showToast("NESSUN FLASH SU QUESTA FOTOCAMERA");}push();refresh();}).show(); });
         flashChip.setOnLongClickListener(v->{flashBoost=!flashBoost;if(flashBoost)st.flash=CamState.FL_ON;push();refresh();hud.showToast(flashBoost?"FLASH BURST · 2 SCATTI STANDARD":"FLASH BURST OFF");return true;});
+        macroChip=chip("MACRO",v->toggleMacro());
         driveChip = chip("", v -> pick("DRIVE / AUTOSCATTO", CamState.DRIVE_NAMES, st.drive, i -> { st.drive = i; refresh(); }));
         aspectChip = chip("", v -> { if (st.mode == CamState.M_VIDEO) return; st.aspect = (st.aspect + 1) % 4; reconfigure(); });
         fxChip = chip("", v -> pickFx());
         TextView q = rot(chip("Q", v -> openQ()));
         TextView set = rot(chip("⚙", v -> startActivity(new Intent(this, SettingsActivity.class))));
-        rot(flashChip); rot(driveChip); rot(aspectChip); rot(fxChip);
-        for (TextView t : new TextView[]{flashChip, driveChip, aspectChip, fxChip, q, set}) {
+        rot(flashChip); rot(macroChip); rot(driveChip); rot(aspectChip); rot(fxChip);
+        for (TextView t : new TextView[]{flashChip, macroChip, driveChip, aspectChip, fxChip, q, set}) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.rightMargin = dp(6);
             topBar.addView(t, lp);
         }
@@ -581,6 +587,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
 
     private void refresh() {
         flashChip.setText(flashBoost&&st.flash==CamState.FL_ON?"⚡ BURST":new String[]{"⚡ OFF", "⚡ A", "⚡ ON", "☀ T"}[st.flash]);
+        if(macroChip!=null){macroChip.setText(macro?"MACRO ON":"MACRO");chipSel(macroChip,macro);}
         driveChip.setText(CamState.DRIVE_ICONS[st.drive] + (st.intervalSec > 0 ? " ∞" + st.intervalSec + "s" : ""));
         aspectChip.setText(st.mode == CamState.M_VIDEO ? "16:9" : CamState.ASPECT_NAMES[st.aspect]);
         int fi = 0; for (int i = 0; i < ShutterFx.PHOTO_KEYS.length; i++) if (ShutterFx.PHOTO_KEYS[i].equals(st.fx)) fi = i;
@@ -734,9 +741,9 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             float bg = bb * (ref[2] / ref[1]) / (k[2] / k[1]);
             c.wbGains = new RggbChannelVector(rg, 1, 1, bg);
         }
-        c.af = proAf();
+        c.af = proAf();c.macro=macro&&!st.front&&c.af!=CamState.AF_MF;
         c.focus = st.focus;
-        c.zoom = Math.min(info.maxZoom, zoom);
+        c.zoom = cameraZoom();
         c.video = st.mode == CamState.M_VIDEO;
         c.night = st.mode == CamState.M_NIGHT;
         c.stab = pr.b("stab", true);
@@ -884,7 +891,9 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         if (info == null) return;
         // Freeze only during asynchronous recording setup; track software zoom while recording.
         if (videoOut != null && !hud.recording) return;
-        zoom = Math.max(info.minZoom, Math.min(1000f, z));
+        if(activeFusion!=null)return;
+        zoom = Math.max(.1f, Math.min(1000f, z));
+        if(hud!=null)hud.clearZoomSample();
         renderGeneration++; progressiveView.setVisibility(View.GONE);
         if (videoOut != null && hud.recording) {
             videoSuper |= zoom >= 5f;
@@ -899,26 +908,35 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         updateZoomPreview();
         updateSharpGuide(guideScore);
         push();
-        if (animateChip) hud.showToast(String.format(Locale.US, "%.1f× · %s", zoom, extraZoom() > 1f ? "COMPUTATIONAL CROP" : "CAMERA2"));
+        if (animateChip) hud.showToast(String.format(Locale.US, "%.1f× · %s", zoom, wideSim()?"SIM WIDE · SOLO INQUADRATURA":extraZoom() > 1f ? "COMPUTATIONAL CROP" : "CAMERA2"));
         refresh();
+    }
+
+    private void toggleMacro(){
+        if(info==null||st.front||eng.isRecording()||activeFusion!=null)return;
+        macro=!macro;
+        if(macro){
+            st.af=CamState.AF_SERVO;st.afPointSet=false;st.aeLock=false;eng.resumeContinuousAf();
+            setZoom(info.minZoom<1f?info.minZoom:1f,true);
+            hud.showToast(info.macroAf?"MACRO · AF VICINO":"MACRO · AF CONTINUO (HAL)");
+        }else{eng.resumeContinuousAf();hud.showToast("MACRO OFF");}
+        push();refresh();
     }
 
     private void buildZoomChips() {
         zoomRow.removeAllViews(); rotatables.removeAll(zoomChips); zoomChips.clear();
         if (info == null) return;
-        float[] stops = {0.5f, 1f, 2f, 5f, 10f, 20f, 30f, 50f, 75f, 100f, 200f, 500f, 1000f};
+        float[] stops = {.1f,.2f,.3f,.4f,.5f,.6f,.7f,1f,2f,5f,10f,20f,30f,50f,75f,100f,200f,500f,1000f};
         for (float z : stops) {
-            if (z < info.minZoom - 0.01f) continue;
-            if (z == 0.6f && info.minZoom > 0.55f) continue;
-            if (z == 0.5f && info.minZoom > 0.5f + 0.01f && info.minZoom < 0.7f) continue;
+
             String label = (z == Math.floor(z) ? String.valueOf((int) z) : String.valueOf(z)).replace(".0", "") + "×";
-            TextView c = chip(label, v -> setZoom((Float) v.getTag(), true));
+            TextView c = chip(label+(z<info.minZoom-.001f?"*":""), v -> setZoom((Float) v.getTag(), true));
             c.setTag(z);
             zoomChips.add(rot(c));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(50), dp(34)); lp.leftMargin = dp(4); lp.rightMargin = dp(4);
             zoomRow.addView(c, lp);
         }
-        if (info.minZoom < 0.99f && zoomChips.isEmpty()) {
+        if (info.minZoom < 0.99f && java.util.stream.IntStream.range(0,stops.length).noneMatch(k->Math.abs(stops[k]-info.minZoom)<.005f)) {
             TextView c = chip(String.format(Locale.US, "%.1f×", info.minZoom), v -> setZoom(info.minZoom, true)); c.setTag(info.minZoom); zoomChips.add(rot(c)); zoomRow.addView(c);
         }
         refresh();
@@ -955,7 +973,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private void switchCamera() {
         if(activeFusion!=null){CameraEngine.Shot pending=activeFusion;eng.cancelSequence(pending);if(!saver.isShutdown())saver.execute(()->finishFusion(pending));}
         if (eng.isRecording()) return;
-        st.front = !st.front; zoom = 1; st.afPointSet = false;
+        st.front = !st.front; zoom = 1; macro=false; hud.clearZoomSample(); st.afPointSet = false;
         st.save(pr);
         tv.animate().rotationY(90).setDuration(140).withEndAction(() -> {
             opened = false; maybeOpen();
@@ -1222,7 +1240,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         o.portrait = st.mode == CamState.M_PORTRAIT; o.blur = st.portraitBlur;
         o.mirror = info.front && pr.b("mirrorFront", true);
         o.extraZoom = extraZoom(); o.requestedZoom = zoom; o.enhance = zoom >= 5f;
-        shot.frozenZoom = Math.min(info.maxZoom, zoom);
+        shot.frozenZoom = cameraZoom();
+        if(wideSim())hud.showToast("SCATTO AL MINIMO REALE "+cameraZoom()+"×");
         if (!shot.yuv && !shot.raw && (!shot.precapture||shot.flashBurst) && shot.frames.size()==1 && st.drive==0) {
             int n=shot.flashBurst?2:zoom>=100f?8:zoom>=20f?6:zoom>=5f?5:3;
             shot.sequential=true;
@@ -1555,7 +1574,18 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             final boolean render=zoom>=10f && !eng.isRecording(); final int generation=renderGeneration;
             int w = render?320:200, h = Math.max(1, Math.round(w * previewRect.height() / previewRect.width()));
             Bitmap b;
-            try { b = tv.getBitmap(w, h); } catch (Exception e) { return; }
+            // TextureView readback with identity transform gives the camera sample before software zoom.
+            android.graphics.Matrix saved=tv.getTransform(new android.graphics.Matrix());
+            Bitmap sample=null;
+            try{
+                if(Math.abs(extraZoom()-1f)>.001f||wideSim())tv.setTransform(new android.graphics.Matrix());
+                sample=tv.getBitmap(w,h);
+            }catch(RuntimeException ignored){}finally{tv.setTransform(saved);}
+            if(sample==null)return;
+            if(zoom!=1f||macro){hud.setZoomSample(sample.copy(Bitmap.Config.ARGB_8888,false));}
+            int cw=Math.max(1,Math.round(sample.getWidth()/extraZoom())),ch=Math.max(1,Math.round(sample.getHeight()/extraZoom()));
+            Bitmap part=Bitmap.createBitmap(sample,(sample.getWidth()-cw)/2,(sample.getHeight()-ch)/2,cw,ch);
+            b=Bitmap.createScaledBitmap(part,w,h,true);if(part!=sample&&part!=b)part.recycle();if(sample!=b)sample.recycle();
             if (b == null) return;
             analysisBusy = true;
             boolean peaking = pr.b("peaking", false) || st.af == CamState.AF_MF;
