@@ -177,7 +177,8 @@ public class SettingsActivity extends Activity {
             .setPositiveButton("AZZERA", (d, w) -> { p.put("fileNo", 0); rebuild(); }).setNegativeButton("ANNULLA", null).show());
 
         section("AGGIORNAMENTI");
-        toggle("autoUpdate","Auto update GitHub","Controllo e download automatici su Wi-Fi. Firma verificata; installazione con conferma Android.",true);
+        toggle("autoUpdate","Auto update GitHub","Controllo e download automatici su Wi-Fi, firma verificata.",true);
+        toggle("autoInstall","Installazione automatica","Quando Android lo consente, aggiorna l’app senza conferma aggiuntiva. Non durante Fusion o video.",true);
         LinearLayout update=card();update.addView(text("CONTROLLA AGGIORNAMENTI ORA",14,th.accent,true));update.setOnClickListener(v->AutoUpdate.check(this,true));
         section("ABOUT");
         String ver = "?";

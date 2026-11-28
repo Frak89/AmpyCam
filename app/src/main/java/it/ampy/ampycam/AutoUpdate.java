@@ -45,6 +45,7 @@ final class AutoUpdate {
     private static final AtomicBoolean CHECKING=new AtomicBoolean();
     private static final long INTERVAL=6*60*60*1000L;
     private static boolean dialogOpen;
+    private static final AtomicBoolean INSTALLING=new AtomicBoolean();
     private static long installed(Context c)throws Exception{
         PackageInfo i=c.getPackageManager().getPackageInfo(c.getPackageName(),0);
         return Build.VERSION.SDK_INT>=28?i.getLongVersionCode():i.versionCode;
@@ -128,6 +129,11 @@ final class AutoUpdate {
         a.runOnUiThread(()->{
             if(a.isFinishing()||a.isDestroyed()||!a.hasWindowFocus()||dialogOpen||FusionService.isBusy())return;
             if(!manual&&System.currentTimeMillis()-prefs.l("updateDeferred",0)<30*60*1000L)return;
+            if(a instanceof CameraActivity && !((CameraActivity)a).safeForUpdate())return;
+            if(prefs.b("autoInstall",true)&&Build.VERSION.SDK_INT>=31&&a.getPackageManager().canRequestPackageInstalls()){
+                if(prefs.l("installAttemptVersion",0)==version&&System.currentTimeMillis()-prefs.l("installAttemptTime",0)<30*60*1000L)return;
+                installVerified(a,apk,version);return;
+            }
             dialogOpen=true;
             AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Aggiornamento verificato")
                 .setMessage("AmpyCam2 · build "+version+"\nChecksum e firma verificati. Vuoi installare l’aggiornamento?")
@@ -136,11 +142,42 @@ final class AutoUpdate {
                         if(Build.VERSION.SDK_INT>=26&&!a.getPackageManager().canRequestPackageInstalls()){
                             a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.getPackageName())));return;
                         }
-                        Intent install=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        a.startActivity(install);
+                        if(Build.VERSION.SDK_INT>=31&&prefs.b("autoInstall",true)){installVerified(a,apk,version);}
+                        else {Intent install=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);a.startActivity(install);}
                     }catch(RuntimeException e){Toast.makeText(a,"Installazione non disponibile: "+e.getMessage(),Toast.LENGTH_LONG).show();}
                 }).setNegativeButton("PIÙ TARDI",(d,w)->prefs.put("updateDeferred",System.currentTimeMillis())).create();
             dialog.setOnDismissListener(d->dialogOpen=false);dialog.show();
+        });
+    }
+    private static void installVerified(Activity a,File apk,long version){
+        if(!INSTALLING.compareAndSet(false,true))return;
+        Context c=a.getApplicationContext();CamPrefs prefs=CamPrefs.get(c);
+        prefs.put("installAttemptVersion",version);prefs.put("installAttemptTime",System.currentTimeMillis());
+        IO.execute(()->{
+            android.content.pm.PackageInstaller pi=c.getPackageManager().getPackageInstaller();int id=-1;
+            try{
+                if(FusionService.isBusy())throw new IllegalStateException("Fusion in corso");
+                android.content.pm.PackageInstaller.SessionParams sp=new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                sp.setAppPackageName(c.getPackageName());sp.setSize(apk.length());
+                if(Build.VERSION.SDK_INT>=31)sp.setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                id=pi.createSession(sp);
+                try(android.content.pm.PackageInstaller.Session session=pi.openSession(id)){
+                    try(InputStream in=new FileInputStream(apk);java.io.OutputStream out=session.openWrite("base.apk",0,apk.length())){
+                        // Verify the exact bytes streamed into PackageInstaller, not just an earlier file snapshot.
+                        MessageDigest digest=MessageDigest.getInstance("SHA-256");byte[] b=new byte[65536];int n;
+                        while((n=in.read(b))!=-1){digest.update(b,0,n);out.write(b,0,n);}
+                        StringBuilder hex=new StringBuilder();for(byte v:digest.digest())hex.append(String.format(Locale.US,"%02x",v&255));
+                        if(!hex.toString().equalsIgnoreCase(prefs.s("updateSha","")))throw new SecurityException("Checksum cambiato");
+                        session.fsync(out);
+                    }
+                    Intent callback=new Intent(c,UpdateReceiver.class).setAction("it.ampy.ampycam2.UPDATE_RESULT").putExtra("version",version);
+                    android.app.PendingIntent pending=android.app.PendingIntent.getBroadcast(c,id,callback,android.app.PendingIntent.FLAG_UPDATE_CURRENT|android.app.PendingIntent.FLAG_MUTABLE);
+                    session.commit(pending.getIntentSender());
+                }
+            }catch(Exception e){
+                if(id>=0)try{pi.abandonSession(id);}catch(RuntimeException ignored){}
+                prefs.put("installAttemptTime",0L);message(new WeakReference<>(a),"Installazione: "+e.getMessage());
+            }finally{INSTALLING.set(false);}
         });
     }
     private static void clear(Context c,CamPrefs prefs,boolean remove){

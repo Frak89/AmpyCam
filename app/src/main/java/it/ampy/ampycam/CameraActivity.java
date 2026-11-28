@@ -1191,6 +1191,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         return name + "\n" + tvS + "  " + Expo.aperture(lastAperture) + "  ISO " + isoS + "\n" + mm + "mm · " + PictureStyle.of(st.style).name + " · " + CamState.DIAL[d];
     }
 
+    boolean safeForUpdate(){return !fusionBusy&&!FusionService.isBusy()&&videoOut==null&&!eng.isRecording()&&!burstHeld&&intervalLeft<=0&&!fx.busy();}
     private void takePicture(boolean withFx) {
         if (info == null) return;
         if (fusionBusy||FusionService.isBusy()) { hud.showToast("FUSION IN CORSO · BACKGROUND"); return; }
