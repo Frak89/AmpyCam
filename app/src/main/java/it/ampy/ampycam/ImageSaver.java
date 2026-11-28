@@ -50,7 +50,7 @@ public final class ImageSaver {
         public String style = "standard"; public float aspect = 4 / 3f; public int quality = 95;
         public boolean portrait; public RectF subject; public int blur = 60; public String model = "AmpyCam";
         public String lens = ""; public String dial = "P"; public boolean mirror;
-        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none"; public int fused=1;
+        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst, losslessMaster; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none"; public int fused=1;
     }
 
     private ImageSaver() { }
@@ -96,18 +96,17 @@ public final class ImageSaver {
             progress(o,63);
             // Persist an independently readable baseline before allocating neural/GPU working buffers.
             tmp=File.createTempFile("fusion_",".jpg",c.getCacheDir());
-            try(FileOutputStream stream=new FileOutputStream(tmp)){if(!bmp.compress(Bitmap.CompressFormat.JPEG,95,stream))throw new java.io.IOException("Fusion encode");}
+            try(FileOutputStream stream=new FileOutputStream(tmp)){if(!bmp.compress(Bitmap.CompressFormat.JPEG,Math.max(1,Math.min(100,o.quality)),stream))throw new java.io.IOException("Fusion encode");}
             try{ExifInterface dst=new ExifInterface(tmp.getAbsolutePath());copyExif(src,dst);dst.setAttribute(ExifInterface.TAG_ORIENTATION,"1");stamp(dst,o,PictureStyle.of(o.style));dst.saveAttributes();}catch(Exception e){Log.w(TAG,"Fusion EXIF",e);}
             Result published=new Result();published.name=(o.fused>=2?"FUSION_":"SINGLE_")+name(fileNo,"JPG");
             published.uri=insert(c,tmp,published.name,"image/jpeg",true);baseline=published;
             baseline.status=(o.fused>=2?"FUSION ":"SINGOLO ")+o.fused+"/"+o.receivedFrames+"/"+o.requestedFrames+" · SALVO";
             try{baseline.thumb=thumb(tmp.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
             onSaved.accept(baseline);progress(o,70);
-            // Free large image buffers and re-use the already published crop.
-            bmp.recycle();bmp=null;batch.frames.clear();
-            byte[] prepared=readAll(new FileInputStream(tmp));
-            o.preCropped=true;o.mirror=false;o.enhance=true;
-            return enhanced(c,prepared,null,o,fileNo,baseline);
+            // Reuse the in-memory fusion raster: no JPEG decode/recompression before enhancement.
+            batch.frames.clear();o.preCropped=true;o.mirror=false;o.enhance=true;
+            Bitmap prepared=bmp;bmp=null;
+            return enhanced(c,fused.reference,prepared,o,fileNo,baseline);
         }catch(Exception|OutOfMemoryError e){
             Log.e(TAG,"Fusion fallback",e);
             Result safe=baseline!=null?baseline:batch.original;
@@ -124,18 +123,20 @@ public final class ImageSaver {
             try(FileOutputStream s=new FileOutputStream(cache)){s.write(jpeg);}
             ExifInterface src=new ExifInterface(cache.getAbsolutePath());
             int orientation=src.getAttributeInt(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL);
-            if(bmp==null)bmp=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
-            if(bmp==null)throw new java.io.IOException("Decode");
-            bmp=orient(bmp,orientation,o.mirror);
-            if(Math.abs(Math.max(bmp.getWidth(),bmp.getHeight())/(float)Math.min(bmp.getWidth(),bmp.getHeight())-o.aspect)>.02f)bmp=crop(bmp,o.aspect);
+            if(bmp==null){bmp=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
+                if(bmp==null)throw new java.io.IOException("Decode");
+                bmp=orient(bmp,orientation,o.mirror);
+                if(Math.abs(Math.max(bmp.getWidth(),bmp.getHeight())/(float)Math.min(bmp.getWidth(),bmp.getHeight())-o.aspect)>.02f)bmp=crop(bmp,o.aspect);
+            }
             if(o.enhance||o.extraZoom>1.001f||o.fused>1)bmp=LocalDetail.restore(c,bmp,o);
             progress(o,94);
             if(o.portrait)bmp=portrait(bmp,o.subject,o.blur);
             PictureStyle ps=PictureStyle.of(o.style);
             if(!ps.isIdentity())bmp=style(bmp,ps);
             try(FileOutputStream stream=new FileOutputStream(out)){
-                if(!bmp.compress(Bitmap.CompressFormat.JPEG,Math.max(90,o.quality),stream))throw new java.io.IOException("JPEG encode");
+                if(!bmp.compress(Bitmap.CompressFormat.JPEG,Math.max(1,Math.min(100,o.quality)),stream))throw new java.io.IOException("JPEG encode");
             }
+            if(o.losslessMaster){File png=null;try{png=File.createTempFile("master_",".png",c.getCacheDir());try(FileOutputStream s=new FileOutputStream(png)){if(!bmp.compress(Bitmap.CompressFormat.PNG,100,s))throw new java.io.IOException("PNG encode");}insert(c,png,"MASTER_"+name(fileNo,"PNG"),"image/png",true);}catch(Exception|OutOfMemoryError ex){Log.w(TAG,"Optional PNG master",ex);}finally{if(png!=null)png.delete();}}
             bmp.recycle();bmp=null;
             try{
                 ExifInterface dst=new ExifInterface(out.getAbsolutePath());copyExif(src,dst);

@@ -241,6 +241,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         startAnalysis();
         loadLastMedia();
         fusionUi.removeCallbacks(fusionPoll);fusionUi.post(fusionPoll);
+        AutoUpdate.check(this,false);
     }
 
     @Override protected void onPause() {
@@ -285,6 +286,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                 if (checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) { need.add(Manifest.permission.READ_MEDIA_IMAGES); need.add(Manifest.permission.READ_MEDIA_VIDEO); }
             } else if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
         }
+        if(Build.VERSION.SDK_INT>=33&&!pr.b("askedNotifications",false)&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){need.add(Manifest.permission.POST_NOTIFICATIONS);pr.put("askedNotifications",true);}
         if (need.isEmpty()) return true;
         pr.put("askedAudio", true); pr.put("askedMedia", true);
         requestPermissions(need.toArray(new String[0]), 7);
@@ -292,6 +294,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     }
 
     @Override public void onRequestPermissionsResult(int rc, String[] p, int[] g) {
+        super.onRequestPermissionsResult(rc,p,g);
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) maybeOpen();
         else hud.showToast("SERVE IL PERMESSO FOTOCAMERA");
         loadLastMedia();
@@ -1043,8 +1046,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                 for (int k = 0; k < s.length; k++) s[k] = PictureStyle.ALL[k].name + " — " + PictureStyle.ALL[k].desc;
                 pick("PICTURE STYLE", s, PictureStyle.index(st.style), k -> { st.style = PictureStyle.ALL[k].key; applyLivePreviewStyle(); }); break;
             }
-            case 5: pick("QUALITÀ IMMAGINE", new String[]{"JPEG L · Q95 (fine)", "JPEG L · Q85 (normale)", "RAW (DNG) + JPEG L · Q95"}, st.raw ? 2 : st.jpegQ >= 95 ? 0 : 1, k -> {
-                boolean old = st.raw; st.raw = k == 2; st.jpegQ = k == 1 ? 85 : 95;
+            case 5: pick("QUALITÀ IMMAGINE", new String[]{"JPEG ULTRA · Q100 (default)", "JPEG L · Q95 (fine)", "JPEG L · Q85 (normale)", "RAW (DNG) + JPEG ULTRA"}, st.raw ? 3 : st.jpegQ >= 100 ? 0 : st.jpegQ >= 95 ? 1 : 2, k -> {
+                boolean old = st.raw; st.raw = k == 3; st.jpegQ = k == 2 ? 85 : k == 1 ? 95 : 100;
                 if (st.raw && info != null && !info.raw) { st.raw = false; hud.showToast("RAW NON SUPPORTATO"); }
                 if (old != st.raw) reconfigure();
             }); break;
@@ -1175,7 +1178,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         if (fusionBusy||FusionService.isBusy()) { hud.showToast("FUSION IN CORSO · BACKGROUND"); return; }
         CameraEngine.Shot shot = new CameraEngine.Shot();
         shot.orientation = jpegOrientation();
-        shot.jpegQ = st.jpegQ;
+        shot.jpegQ = Math.max(1,Math.min(100,st.jpegQ));
         shot.raw = wantRaw() && info.raw && extraZoom() <= 1f;
         shot.precapture = info.flash && (st.flash == CamState.FL_ON || st.flash == CamState.FL_AUTO) && st.mode != CamState.M_NIGHT;
         if(flashBoost&&info.flash&&st.flash==CamState.FL_ON&&st.mode==CamState.M_PHOTO&&st.drive==CamState.DR_SINGLE&&st.aeb==0&&!shot.raw&&!st.htp){
@@ -1215,7 +1218,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             shot.frames.add(new long[]{0, 0});
         }
         ImageSaver.Opts o = new ImageSaver.Opts();
-        o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = st.jpegQ; o.dial = CamState.DIAL[d];
+        o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = shot.jpegQ; o.losslessMaster=pr.b("losslessMaster",false); o.dial = CamState.DIAL[d];
         o.portrait = st.mode == CamState.M_PORTRAIT; o.blur = st.portraitBlur;
         o.mirror = info.front && pr.b("mirrorFront", true);
         o.extraZoom = extraZoom(); o.requestedZoom = zoom; o.enhance = zoom >= 5f;

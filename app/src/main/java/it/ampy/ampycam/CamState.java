@@ -45,7 +45,7 @@ public final class CamState {
     public int flash = FL_OFF;
     public int aspect = AS_43;
     public boolean raw = false;
-    public int jpegQ = 95;
+    public int jpegQ = 100;
     public String style = "standard";
     public String fx = "glitch";
     public String vfx = "rec_glitch";
@@ -71,7 +71,7 @@ public final class CamState {
         mode = p.i("mode", M_PHOTO); dial = p.i("dial", D_P); shutter = p.f("shutter", 1 / 125f); iso = p.i("iso", 0);
         isoMax = p.i("isoMax", 6400); ev = p.f("ev", 0); wb = p.i("wb", 0); kelvin = p.i("kelvin", 5200); af = p.i("af", AF_SERVO);
         focus = p.f("focus", 0); metering = p.i("metering", 0); drive = p.i("drive", 0); aeb = p.i("aeb", 0); flash = p.i("flash", 0);
-        aspect = p.i("aspect", AS_43); raw = p.b("raw", false); jpegQ = p.i("jpegQ", 95); style = p.s("style", "standard");
+        aspect = p.i("aspect", AS_43); raw = p.b("raw", false); if(!p.b("jpegUltraMigrated",false)){p.put("jpegQ",100);p.put("jpegUltraMigrated",true);} jpegQ = Math.max(1,Math.min(100,p.i("jpegQ",100))); style = p.s("style", "standard");
         fx = p.s("fx", "glitch"); vfx = p.s("vfx", "rec_glitch"); front = p.b("front", false); silent = p.b("silent", false);
         htp = p.b("htp", false); portraitBlur = p.i("portraitBlur", 60); nightFrames = p.i("nightFrames", 8);
         intervalSec = p.i("intervalSec", 0); intervalShots = p.i("intervalShots", 10);

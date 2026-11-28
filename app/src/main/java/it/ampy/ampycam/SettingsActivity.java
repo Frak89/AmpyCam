@@ -137,6 +137,8 @@ public class SettingsActivity extends Activity {
         toggle("liveStyle", "Picture Style nel mirino", "Anteprima dal vivo del look scelto (come la simulazione Canon)", true);
 
         section("SCATTO");
+        choice("QUALITÀ JPEG",new String[]{"ULTRA · Q100","FINE · Q95","NORMALE · Q85"},p.i("jpegQ",100)>=100?0:p.i("jpegQ",100)>=95?1:2,i->p.put("jpegQ",new int[]{100,95,85}[i]));
+        toggle("losslessMaster","Master PNG senza perdita","Copia aggiuntiva del risultato elaborato, senza compressione con perdita; più spazio.",false);
         toggle("sound", "Suono otturatore", null, true);
         toggle("haptics", "Vibrazione", null, true);
         toggle("volShutter", "Tasti volume = pulsante di scatto", "Tieni premuto con RAFFICA per lo scatto continuo", true);
@@ -174,6 +176,9 @@ public class SettingsActivity extends Activity {
             .setTitle("Azzera numerazione?").setMessage("Il prossimo file sarà IMG_0001. Le foto esistenti non vengono toccate.")
             .setPositiveButton("AZZERA", (d, w) -> { p.put("fileNo", 0); rebuild(); }).setNegativeButton("ANNULLA", null).show());
 
+        section("AGGIORNAMENTI");
+        toggle("autoUpdate","Auto update GitHub","Controllo automatico all’apertura. Installazione con conferma Android.",true);
+        LinearLayout update=card();update.addView(text("CONTROLLA AGGIORNAMENTI ORA",14,th.accent,true));update.setOnClickListener(v->AutoUpdate.check(this,true));
         section("ABOUT");
         String ver = "?";
         try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }

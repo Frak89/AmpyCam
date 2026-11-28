@@ -28,3 +28,6 @@ Match JPEGs to completed Camera2 metadata by timestamp (not FIFO), freeze captur
 
 ## Beta 7
 User-started Fusion media-processing foreground service, RAM-only handoff to independent executor, bounded wake lock, real stage/frame/tile progress in viewfinder and Android notification. Leaving camera stops acquisition but processes already received frames. Force-stop/process death does not preserve RAM jobs. Tap flash icon for explicit BURST selection; long press retained. Android notification permission may be needed to see the progress notification.
+
+## Beta 8
+JPEG Ultra Q100 is default (one-time migration for existing installs), camera and final encoder clamp to supported 1–100. Fusion uses the uncompressed in-memory raster for the final enhancement, avoiding intermediate JPEG decoding. Optional lossless PNG master of the processed raster. AutoUpdate enabled by default, checks the official rolling release on app resume at most every 6 hours; manual check in Settings. Explicit browser download and Android installation confirmation, no silent installation. Stable signing key is necessary for in-place updates; Android rejects mismatched signatures.
