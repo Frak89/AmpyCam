@@ -15,3 +15,5 @@ Native Vulkan compute (arm64) Catmull–Rom resampling and bounded edge restorat
 
 ## Beta 4
 Long-press flash chip to opt in to single-flash boost (normal photo/single mode only), API 35 advertised single strength, 2.5 s app cooldown and thermal guard; no driver overrides, no microsecond timing or electrical overdrive. Unsupported devices use normal HAL flash. Fusion displays accepted/received/requested counts, explicit skip reason, distinct FUSION_ output, EXIF crop dimensions and 2x drizzle sample coverage. Experimental 2x reconstruction only for sufficiently small crops with subpixel diversity; no guaranteed resolution gain.
+
+Flash Boost is disabled with RAW, AEB, HTP, night and non-single drive; standard automatic flash is not a microburst. Fusion is disabled with automatic/forced flash and explicitly reports this state. Compare the FUSION_ JPEG with ORIG_ at identical framing, not the uncropped original at fit-to-screen.

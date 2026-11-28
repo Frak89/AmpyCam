@@ -127,6 +127,10 @@ final class MultiFrame {
             Bitmap b=decode(frames.get(k));try{
                 if(b.getWidth()!=w||b.getHeight()!=h)continue;
                 int[] src=new int[w*h];b.getPixels(src,0,w,0,0,w,h);int used=0;
+                int tested=0,consistent=0;
+                int step=Math.max(1,Math.min(rw,rh)/64);
+                for(int j=0;j<rh;j+=step)for(int i=0;i<rw;i+=step){double x=i+left+sx,y=j+top+sy;if(x<0||x>=w-1||y<0||y>=h-1)continue;tested++;if(Math.abs(y(bilinear(src,w,x,y))-y(pixels[(j+top)*w+i+left]))<=24)consistent++;}
+                if(tested==0||consistent*4<tested)continue;
                 for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){
                     double x=i+left+sx,y=j+top+sy;
                     if(x<0||x>=w-1||y<0||y>=h-1)continue;

@@ -1134,7 +1134,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         shot.jpegQ = st.jpegQ;
         shot.raw = wantRaw() && info.raw && extraZoom() <= 1f;
         shot.precapture = info.flash && (st.flash == CamState.FL_ON || st.flash == CamState.FL_AUTO) && st.mode != CamState.M_NIGHT;
-        if(flashBoost&&info.flash&&st.flash==CamState.FL_ON&&st.mode==CamState.M_PHOTO&&st.drive==CamState.DR_SINGLE){
+        if(flashBoost&&info.flash&&st.flash==CamState.FL_ON&&st.mode==CamState.M_PHOTO&&st.drive==CamState.DR_SINGLE&&st.aeb==0&&!shot.raw&&!st.htp){
             long now=android.os.SystemClock.elapsedRealtime();
             android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
             if((lastBoostMs!=0&&now-lastBoostMs<2500)||(Build.VERSION.SDK_INT>=29&&pm!=null&&pm.getCurrentThermalStatus()>=android.os.PowerManager.THERMAL_STATUS_MODERATE)){hud.showToast("FLASH BOOST · RAFFREDDAMENTO");return;}
@@ -1326,7 +1326,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             ui.post(()->{fusionReport=r.status;delivered(r.uri,r.thumb,false);hud.showToast(r.status);});
         } catch(Exception|OutOfMemoryError ex) {
             android.util.Log.e("AmpyCam2","Fusion",ex);
-            ui.post(()->hud.showToast("FUSION FALLITA · CONTROLLA ORIGINALE"));
+            ui.post(()->{fusionReport="FUSION FALLITA";hud.showToast("FUSION FALLITA · CONTROLLA ORIGINALE");});
         } finally { batch.frames.clear(); ui.post(()->fusionBusy=false); }
     }
 

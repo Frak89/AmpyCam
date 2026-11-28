@@ -551,7 +551,7 @@ public class CameraEngine {
             h.post(() -> {
                 try {
                     if (session != null && preview != null) {
-                        if(shot.flashStrength>0){
+                        if(shot.flashStrength>0&&shot.frames.size()==1&&!shot.raw&&!shot.yuv){
                             CaptureRequest.Builder pre=dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
                             pre.addTarget(previewSurface);apply(pre,ctl,false);applyFlashBoost(pre,shot.flashStrength);
                             pre.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER,CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_START);
@@ -588,7 +588,7 @@ public class CameraEngine {
                         b.set(CaptureRequest.SENSOR_SENSITIVITY, (int) Math.max(info.minIso, Math.min(info.maxIso, f[1])));
                         b.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(f[0], 33_333_333L));
                     }
-                    if(shot.flashStrength>0)applyFlashBoost(b,shot.flashStrength);
+                    if(shot.flashStrength>0&&shot.frames.size()==1&&!shot.raw&&!shot.yuv)applyFlashBoost(b,shot.flashStrength);
                     if (!shot.yuv) {
                         b.set(CaptureRequest.JPEG_ORIENTATION, shot.orientation);
                         b.set(CaptureRequest.JPEG_QUALITY, (byte) shot.jpegQ);
