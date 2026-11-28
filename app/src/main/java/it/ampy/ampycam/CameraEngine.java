@@ -88,6 +88,7 @@ public class CameraEngine {
         public final long id = System.nanoTime();
         public float frozenZoom = Float.NaN;
         public int flashStrength;
+        public boolean flashBurst,sequential; public volatile boolean cancelled; public int nextIndex;
         public final List<long[]> frames = new ArrayList<>(); // per frame: {expNs, iso} or {0, evOffsetIdx} for auto
         public boolean manual, raw, yuv, precapture; public int orientation, jpegQ = 95; public float evOffsetStops;
         public final Map<String, Object> meta = new HashMap<>();
@@ -544,8 +545,10 @@ public class CameraEngine {
         b.set(CaptureRequest.FLASH_MODE,CameraMetadata.FLASH_MODE_SINGLE);
         b.set(CaptureRequest.FLASH_STRENGTH_LEVEL,strength);
     }
+    public void cancelSequence(Shot shot){shot.cancelled=true;}
     public void capture(Shot shot) {
-        if (h == null) return;
+        if (h == null || shot.cancelled) return;
+        if(shot.flashBurst){android.os.PowerManager pm=(android.os.PowerManager)ctx.getSystemService(Context.POWER_SERVICE);if(android.os.Build.VERSION.SDK_INT>=29&&pm!=null&&pm.getCurrentThermalStatus()>=android.os.PowerManager.THERMAL_STATUS_MODERATE){cb.onShotFailed(shot,"FLASH BURST · LIMITE TERMICO");return;}}
         if (shot.precapture && !ctl.aeManual) {
             // flash: let AE meter the pre-flash first (AE_PRECAPTURE), then shoot
             h.post(() -> {
@@ -569,12 +572,15 @@ public class CameraEngine {
             return;
         }
         h.post(() -> {
+            if(shot.cancelled)return;
             if (session == null || dev == null) { cb.onShotFailed(shot, "Sessione non pronta"); return; }
             try {
                 List<CaptureRequest> reqs = new ArrayList<>();
                 Surface target = shot.yuv ? (yuvReader != null ? yuvReader.getSurface() : null) : (jpegReader != null ? jpegReader.getSurface() : null);
                 if (target == null) { cb.onShotFailed(shot, "Formato non pronto"); return; }
-                for (int i = 0; i < shot.frames.size(); i++) {
+                int first=shot.sequential?shot.nextIndex:0, end=shot.sequential?Math.min(first+1,shot.frames.size()):shot.frames.size();
+                if(first>=end)return;
+                for (int i = first; i < end; i++) {
                     long[] f = shot.frames.get(i);
                     CaptureRequest.Builder b = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
                     b.addTarget(target);
@@ -588,7 +594,8 @@ public class CameraEngine {
                         b.set(CaptureRequest.SENSOR_SENSITIVITY, (int) Math.max(info.minIso, Math.min(info.maxIso, f[1])));
                         b.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(f[0], 33_333_333L));
                     }
-                    if(shot.flashStrength>0&&shot.frames.size()==1&&!shot.raw&&!shot.yuv)applyFlashBoost(b,shot.flashStrength);
+                    if(shot.flashBurst){b.set(CaptureRequest.CONTROL_AE_MODE,CameraMetadata.CONTROL_AE_MODE_ON_ALWAYS_FLASH);b.set(CaptureRequest.CONTROL_AE_LOCK,false);b.set(CaptureRequest.FLASH_MODE,CameraMetadata.FLASH_MODE_OFF);}
+                    else if(shot.flashStrength>0&&shot.frames.size()==1&&!shot.raw&&!shot.yuv)applyFlashBoost(b,shot.flashStrength);
                     if (!shot.yuv) {
                         b.set(CaptureRequest.JPEG_ORIENTATION, shot.orientation);
                         b.set(CaptureRequest.JPEG_QUALITY, (byte) shot.jpegQ);
@@ -611,12 +618,14 @@ public class CameraEngine {
                         tryRaw();
                     }
                     @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest r, CaptureFailure f) {
-                        Object[] t = (Object[]) r.getTag(); cb.onShotFailed((Shot) t[0], "Scatto fallito (" + f.getReason() + ")");
+                        Object[] t = (Object[]) r.getTag();
+                        synchronized(pendingJpeg){pendingJpeg.removeIf(x->x[0]==t[0]&&x[1].equals(t[1]));pendingYuv.removeIf(x->x[0]==t[0]&&x[1].equals(t[1]));pendingRaw.removeIf(x->x[0]==t[0]&&x[1].equals(t[1]));}
+                        cb.onShotFailed((Shot) t[0], "Scatto fallito (" + f.getReason() + ")");
                     }
                 };
                 if (reqs.size() == 1) session.capture(reqs.get(0), ccb, h);
                 else session.captureBurst(reqs, ccb, h);
-            } catch (Exception e) { Log.e(TAG, "capture", e); cb.onShotFailed(shot, e.getMessage()); }
+            } catch (Exception e) { synchronized(pendingJpeg){pendingJpeg.removeIf(x->x[0]==shot);pendingRaw.removeIf(x->x[0]==shot);pendingYuv.removeIf(x->x[0]==shot);} Log.e(TAG, "capture", e); cb.onShotFailed(shot, e.getMessage()); }
         });
     }
 
@@ -628,7 +637,13 @@ public class CameraEngine {
         try {
             ByteBuffer buf = img.getPlanes()[0].getBuffer();
             byte[] bytes = new byte[buf.remaining()]; buf.get(bytes);
-            if (t != null) cb.onJpeg((Shot) t[0], (Integer) t[1], bytes);
+            if(t!=null){Shot shot=(Shot)t[0];int index=(Integer)t[1];cb.onJpeg(shot,index,bytes);
+                if(shot.sequential&&!shot.cancelled&&index+1<shot.frames.size()){
+                    shot.nextIndex=index+1;
+                    if(shot.flashBurst)shot.precapture=true;
+                    h.postDelayed(()->{if(!shot.cancelled)capture(shot);},shot.flashBurst?2500:60);
+                }
+            }
         } finally { img.close(); }
     }
 

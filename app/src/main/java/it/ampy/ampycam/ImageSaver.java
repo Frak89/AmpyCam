@@ -76,12 +76,42 @@ public final class ImageSaver {
         Result original=saveOriginal(c,jpeg,fileNo);
         return enhanced(c,jpeg,null,o,fileNo,original);
     }
-    static Result saveFusion(Context c,MultiFrame.Batch batch,Opts o,int fileNo)throws Exception{
+    static Result saveFusion(Context c,MultiFrame.Batch batch,Opts o,int fileNo,java.util.function.Consumer<Result> onSaved)throws Exception{
+        Result baseline=null; Bitmap bmp=null; File tmp=null,refFile=null;
+        o.requestedFrames=batch.expected;o.receivedFrames=batch.received;
         try{
             MultiFrame.Fused fused=MultiFrame.merge(batch.frames,o.extraZoom);
-            o.fused=fused.count; o.requestedFrames=batch.expected; o.receivedFrames=batch.received; o.preCropped=fused.superResolved; o.sourceW=fused.sourceW; o.sourceH=fused.sourceH; o.coverage=fused.coverage;
-            return enhanced(c,fused.reference,fused.bitmap,o,fileNo,batch.original);
-        }catch(Exception|OutOfMemoryError e){Log.e(TAG,"Fusion fallback",e);batch.original.status="ORIGINALE SALVO · FUSION FALLITA";return batch.original;}
+            o.fused=fused.count;o.preCropped=fused.superResolved;o.sourceW=fused.sourceW;o.sourceH=fused.sourceH;o.coverage=fused.coverage;
+            bmp=fused.bitmap;
+            refFile=File.createTempFile("ref_",".jpg",c.getCacheDir());
+            try(FileOutputStream s=new FileOutputStream(refFile)){s.write(fused.reference);}
+            ExifInterface src=new ExifInterface(refFile.getAbsolutePath());
+            bmp=orient(bmp,src.getAttributeInt(ExifInterface.TAG_ORIENTATION,1),o.mirror);
+            if(Math.abs(Math.max(bmp.getWidth(),bmp.getHeight())/(float)Math.min(bmp.getWidth(),bmp.getHeight())-o.aspect)>.02f)bmp=crop(bmp,o.aspect);
+            if(!o.preCropped&&o.extraZoom>1.001f){
+                int w=bmp.getWidth(),h=bmp.getHeight(),cw=Math.max(1,Math.round(w/o.extraZoom)),ch=Math.max(1,Math.round(h/o.extraZoom));
+                Bitmap sub=Bitmap.createBitmap(bmp,(w-cw)/2,(h-ch)/2,cw,ch);if(sub!=bmp)bmp.recycle();bmp=sub;
+            }
+            // Persist an independently readable baseline before allocating neural/GPU working buffers.
+            tmp=File.createTempFile("fusion_",".jpg",c.getCacheDir());
+            try(FileOutputStream stream=new FileOutputStream(tmp)){if(!bmp.compress(Bitmap.CompressFormat.JPEG,95,stream))throw new java.io.IOException("Fusion encode");}
+            try{ExifInterface dst=new ExifInterface(tmp.getAbsolutePath());copyExif(src,dst);dst.setAttribute(ExifInterface.TAG_ORIENTATION,"1");stamp(dst,o,PictureStyle.of(o.style));dst.saveAttributes();}catch(Exception e){Log.w(TAG,"Fusion EXIF",e);}
+            baseline=new Result();baseline.name=(o.fused>=2?"FUSION_":"SINGLE_")+name(fileNo,"JPG");
+            baseline.uri=insert(c,tmp,baseline.name,"image/jpeg",true);
+            baseline.status=(o.fused>=2?"FUSION ":"SINGOLO ")+o.fused+"/"+o.receivedFrames+"/"+o.requestedFrames+" · SALVO";
+            try{baseline.thumb=thumb(tmp.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
+            onSaved.accept(baseline);
+            // Free large image buffers and re-use the already published crop.
+            bmp.recycle();bmp=null;batch.frames.clear();
+            byte[] prepared=readAll(new FileInputStream(tmp));
+            o.preCropped=true;o.mirror=false;o.enhance=true;
+            return enhanced(c,prepared,null,o,fileNo,baseline);
+        }catch(Exception|OutOfMemoryError e){
+            Log.e(TAG,"Fusion fallback",e);
+            Result safe=baseline!=null?baseline:batch.original;
+            safe.status=(baseline!=null?"FUSION BASE SALVA":"ORIGINALE SALVO")+" · "+e.getClass().getSimpleName();
+            return safe;
+        }finally{if(bmp!=null&&!bmp.isRecycled())bmp.recycle();if(tmp!=null)tmp.delete();if(refFile!=null)refFile.delete();}
     }
     private static Result enhanced(Context c,byte[] jpeg,Bitmap supplied,Opts o,int fileNo,Result original){
         Bitmap bmp=supplied;File cache=null,out=null;
@@ -107,13 +137,13 @@ public final class ImageSaver {
                 ExifInterface dst=new ExifInterface(out.getAbsolutePath());copyExif(src,dst);
                 dst.setAttribute(ExifInterface.TAG_ORIENTATION,"1");stamp(dst,o,ps);dst.saveAttributes();
             }catch(Exception ex){Log.w(TAG,"EXIF optional",ex);}
-            Result r=new Result();r.name=(o.requestedFrames>1?"FUSION_":"")+name(fileNo,"JPG");
+            Result r=new Result();r.name=(o.requestedFrames>1?(o.fused>=2?"AI_FUSION_":"AI_SINGLE_"):"")+name(fileNo,"JPG");
             r.uri=insert(c,out,r.name,"image/jpeg",true);
             r.status=(o.requestedFrames>1?"FUSION "+o.fused+"/"+o.receivedFrames+"/"+o.requestedFrames+(o.preCropped?" · SR2×":" · DENOISE"):"SALVATA")+" · "+o.detailBackend;
             try{r.thumb=thumb(out.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
             return r;
         }catch(Exception|OutOfMemoryError ex){
-            Log.e(TAG,"Enhancement fallback",ex);original.status="ORIGINALE SALVO · ELABORAZIONE FALLITA";return original;
+            Log.e(TAG,"Enhancement fallback",ex);original.status=(o.requestedFrames>1?"BASE SALVA":"ORIGINALE SALVO")+" · AI/GPU "+ex.getClass().getSimpleName();return original;
         }finally{if(bmp!=null&&!bmp.isRecycled())bmp.recycle();if(cache!=null)cache.delete();if(out!=null)out.delete();}
     }
 

@@ -11,13 +11,13 @@ final class MultiFrame {
         final List<byte[]> frames=new ArrayList<>();
         ImageSaver.Result original;
         Batch(int n){expected=n;}
-        void add(byte[] jpeg){if(jpeg!=null&&jpeg.length>0&&(frames.isEmpty()||bytes+jpeg.length<=64L*1024*1024)){frames.add(jpeg);bytes+=jpeg.length;}}
+        void add(byte[] jpeg){if(jpeg!=null&&jpeg.length>0&&(frames.isEmpty()||bytes+jpeg.length<=32L*1024*1024)){frames.add(jpeg);bytes+=jpeg.length;}}
     }
     static final class Fused { Bitmap bitmap; byte[] reference; int count; boolean superResolved; float coverage; int sourceW,sourceH; }
     static Bitmap decode(byte[] jpeg){
         BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;
         BitmapFactory.decodeByteArray(jpeg,0,jpeg.length,b);
-        int sample=1;while(Math.max(b.outWidth,b.outHeight)/sample>4096)sample*=2;
+        int sample=1;while(Math.max(b.outWidth,b.outHeight)/sample>3072)sample*=2;
         b.inJustDecodeBounds=false;b.inSampleSize=sample;b.inPreferredConfig=Bitmap.Config.ARGB_8888;
         Bitmap out=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length,b);
         if(out==null)throw new IllegalArgumentException("Invalid JPEG");return out;
