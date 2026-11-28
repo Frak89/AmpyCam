@@ -88,7 +88,7 @@ public class CameraEngine {
         public final long id = System.nanoTime();
         public float frozenZoom = Float.NaN;
         public int flashStrength;
-        public boolean flashBurst,sequential; public volatile boolean cancelled; public int nextIndex; public volatile int flashFired,flashReported;
+        public boolean flashBurst,sequential; public volatile boolean cancelled; public int nextIndex; public volatile int flashFired,flashReported; public Controls frozenControls;
         public final List<long[]> frames = new ArrayList<>(); // per frame: {expNs, iso} or {0, evOffsetIdx} for auto
         public boolean manual, raw, yuv, precapture; public int orientation, jpegQ = 95; public float evOffsetStops;
         public final Map<String, Object> meta = new HashMap<>();
@@ -114,6 +114,9 @@ public class CameraEngine {
     private volatile RggbChannelVector lastAutoGains;
     private final ArrayDeque<Object[]> pendingJpeg = new ArrayDeque<>(), pendingRaw = new ArrayDeque<>(), pendingYuv = new ArrayDeque<>();
     private final Map<Long, TotalCaptureResult> results = Collections.synchronizedMap(new HashMap<>());
+    // Pair JPEG with completed capture metadata by sensor timestamp, never by FIFO.
+    private final Map<Long,Object[]> jpegTags=new HashMap<>();
+    private final java.util.LinkedHashMap<Long,byte[]> earlyJpegs=new java.util.LinkedHashMap<>();
     private MediaRecorder recorder;
     private boolean recording;
     private int sessionKind; // 0 photo, 1 video preview, 2 recording, 3 night
@@ -187,7 +190,7 @@ public class CameraEngine {
         if (jpegReader != null) { jpegReader.close(); jpegReader = null; }
         if (rawReader != null) { rawReader.close(); rawReader = null; }
         if (yuvReader != null) { yuvReader.close(); yuvReader = null; }
-        pendingJpeg.clear(); pendingRaw.clear(); pendingYuv.clear(); results.clear();
+        pendingJpeg.clear(); pendingRaw.clear(); pendingYuv.clear(); results.clear();jpegTags.clear();earlyJpegs.clear();
     }
 
     private Info readInfo(String id) throws CameraAccessException {
@@ -279,6 +282,7 @@ public class CameraEngine {
 
     private void createSession(int kind) {
         try {
+            jpegTags.clear();earlyJpegs.clear();pendingJpeg.clear();
             if (session != null) { try { session.close(); } catch (Exception ignored) { } session = null; }
             sessionKind = kind;
             texture.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
@@ -545,18 +549,21 @@ public class CameraEngine {
         b.set(CaptureRequest.FLASH_MODE,CameraMetadata.FLASH_MODE_SINGLE);
         b.set(CaptureRequest.FLASH_STRENGTH_LEVEL,strength);
     }
-    public void cancelSequence(Shot shot){shot.cancelled=true;}
+    public void cancelSequence(Shot shot){shot.cancelled=true;Handler worker=h;if(worker!=null)worker.post(()->{jpegTags.values().removeIf(t->t[0]==shot);pendingJpeg.removeIf(t->t[0]==shot);});}
     public void capture(Shot shot) {
         if (h == null || shot.cancelled) return;
+        if(shot.frozenControls==null)shot.frozenControls=ctl;
         if(shot.flashBurst){android.os.PowerManager pm=(android.os.PowerManager)ctx.getSystemService(Context.POWER_SERVICE);if(android.os.Build.VERSION.SDK_INT>=29&&pm!=null&&pm.getCurrentThermalStatus()>=android.os.PowerManager.THERMAL_STATUS_MODERATE){cb.onShotFailed(shot,"FLASH BURST · LIMITE TERMICO");return;}}
-        if (shot.precapture && !ctl.aeManual) {
+        if (shot.precapture && !shot.frozenControls.aeManual) {
             // flash: let AE meter the pre-flash first (AE_PRECAPTURE), then shoot
             h.post(() -> {
                 try {
-                    if (session != null && preview != null) {
-                        if(shot.flashStrength>0&&shot.frames.size()==1&&!shot.raw&&!shot.yuv){
+                    if (!shot.cancelled&&session != null && preview != null) {
+                        if(shot.flashBurst||(shot.flashStrength>0&&shot.frames.size()==1&&!shot.raw&&!shot.yuv)){
                             CaptureRequest.Builder pre=dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                            pre.addTarget(previewSurface);apply(pre,ctl,false);applyFlashBoost(pre,shot.flashStrength);
+                            pre.addTarget(previewSurface);apply(pre,shot.frozenControls,false);
+                            if(shot.flashBurst){pre.set(CaptureRequest.CONTROL_AE_MODE,CameraMetadata.CONTROL_AE_MODE_ON_ALWAYS_FLASH);pre.set(CaptureRequest.CONTROL_AE_LOCK,false);pre.set(CaptureRequest.FLASH_MODE,CameraMetadata.FLASH_MODE_OFF);}
+                            else applyFlashBoost(pre,shot.flashStrength);
                             pre.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER,CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_START);
                             session.capture(pre.build(),previewCb,h);
                         }else{
@@ -585,7 +592,7 @@ public class CameraEngine {
                     CaptureRequest.Builder b = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
                     b.addTarget(target);
                     if (shot.raw && rawReader != null) b.addTarget(rawReader.getSurface());
-                    Controls c = ctl;
+                    Controls c = shot.frozenControls;
                     apply(b, c, true);
                     if (Float.isFinite(shot.frozenZoom)) applyZoom(b, shot.frozenZoom);
                     if (f[0] > 0) {
@@ -613,10 +620,14 @@ public class CameraEngine {
                         Object[] t = (Object[]) r.getTag(); cb.onShutter((Shot) t[0], (Integer) t[1]);
                     }
                     @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult res) {
+                        if(s!=session)return;
                         Object[] tag=(Object[])r.getTag();Shot captured=(Shot)tag[0];
-                        if(captured.flashBurst){Integer state=res.get(CaptureResult.FLASH_STATE);if(state!=null){captured.flashReported++;if(state==CaptureResult.FLASH_STATE_FIRED||state==CaptureResult.FLASH_STATE_PARTIAL)captured.flashFired++;}}
+                        if(captured.flashBurst){Integer state=res.get(CaptureResult.FLASH_STATE);if(state!=null){captured.flashReported++;if(state==CaptureResult.FLASH_STATE_FIRED)captured.flashFired++;}}
                         Long ts = res.get(CaptureResult.SENSOR_TIMESTAMP);
-                        if (ts != null) results.put(ts, res);
+                        if (ts != null) {
+                            results.put(ts, res);
+                            if(!captured.yuv){pendingJpeg.removeIf(x->x[0]==captured&&x[1].equals(tag[1]));byte[] early=earlyJpegs.remove(ts);if(!captured.cancelled){if(early!=null)deliverJpeg(tag,early);else{if(jpegTags.size()>=24)jpegTags.clear();jpegTags.put(ts,tag);}}}
+                        }
                         tryRaw();
                     }
                     @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest r, CaptureFailure f) {
@@ -631,22 +642,26 @@ public class CameraEngine {
         });
     }
 
+    private void deliverJpeg(Object[] t,byte[] bytes){
+        Shot shot=(Shot)t[0];int index=(Integer)t[1];if(shot.cancelled)return;
+        cb.onJpeg(shot,index,bytes);
+        if(shot.sequential&&index+1<shot.frames.size()){
+            shot.nextIndex=index+1;if(shot.flashBurst)shot.precapture=true;
+            Handler worker=h;if(worker!=null)worker.postDelayed(()->{if(!shot.cancelled)capture(shot);},shot.flashBurst?2500:60);
+        }
+    }
     private void onJpegAvailable(ImageReader r) {
-        Image img = r.acquireNextImage();
-        if (img == null) return;
-        Object[] t;
-        synchronized (pendingJpeg) { t = pendingJpeg.poll(); }
-        try {
-            ByteBuffer buf = img.getPlanes()[0].getBuffer();
-            byte[] bytes = new byte[buf.remaining()]; buf.get(bytes);
-            if(t!=null){Shot shot=(Shot)t[0];int index=(Integer)t[1];cb.onJpeg(shot,index,bytes);
-                if(shot.sequential&&!shot.cancelled&&index+1<shot.frames.size()){
-                    shot.nextIndex=index+1;
-                    if(shot.flashBurst)shot.precapture=true;
-                    h.postDelayed(()->{if(!shot.cancelled)capture(shot);},shot.flashBurst?2500:60);
-                }
-            }
-        } finally { img.close(); }
+        if(r!=jpegReader)return;
+        Image img=null;
+        try{
+            img=r.acquireNextImage();if(img==null)return;
+            long ts=img.getTimestamp();ByteBuffer buf=img.getPlanes()[0].getBuffer();
+            byte[] bytes=new byte[buf.remaining()];buf.get(bytes);
+            Object[] t=jpegTags.remove(ts);
+            if(t!=null)deliverJpeg(t,bytes);
+            else{while(earlyJpegs.size()>=4)earlyJpegs.remove(earlyJpegs.keySet().iterator().next());earlyJpegs.put(ts,bytes);}
+        }catch(RuntimeException|OutOfMemoryError ex){Log.e(TAG,"JPEG receive",ex);}
+        finally{if(img!=null)img.close();}
     }
 
     private final List<Image> rawImages = new ArrayList<>();

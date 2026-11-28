@@ -106,6 +106,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private String guideBackend = "AI INIT";
     private boolean fusionBusy;
     private CameraEngine.Shot activeFusion;
+    private Runnable fusionDeadline;
     private final Handler fusionTimer=new Handler(Looper.getMainLooper());
     private boolean flashBoost;
     private long lastBoostMs;
@@ -920,6 +921,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     }
 
     private void reconfigure() {
+        if(activeFusion!=null){CameraEngine.Shot pending=activeFusion;eng.cancelSequence(pending);if(!saver.isShutdown())saver.execute(()->finishFusion(pending));}
         st.save(pr);
         eng.reconfigure(sessionKind(), aspect(), wantRaw());
         layoutPreview();
@@ -927,6 +929,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     }
 
     private void switchCamera() {
+        if(activeFusion!=null){CameraEngine.Shot pending=activeFusion;eng.cancelSequence(pending);if(!saver.isShutdown())saver.execute(()->finishFusion(pending));}
         if (eng.isRecording()) return;
         st.front = !st.front; zoom = 1; st.afPointSet = false;
         st.save(pr);
@@ -1204,7 +1207,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             shot.meta.put("fusion",new MultiFrame.Batch(n));
             fusionBusy=true; activeFusion=shot; fusionReport=(shot.flashBurst?"FLASH BURST ":"FUSION ")+"0/"+n;
             hud.showToast("FUSION · "+n+" SCATTI");
-            fusionTimer.postDelayed(()->{if(!saver.isShutdown()){eng.cancelSequence(shot);saver.execute(()->finishFusion(shot));}},45000);
+            fusionDeadline=()->{if(!saver.isShutdown()&&activeFusion==shot){eng.cancelSequence(shot);saver.execute(()->finishFusion(shot));}};
+            fusionTimer.postDelayed(fusionDeadline,45000);
         }
         if(shot.meta.get("fusion")==null)fusionReport=shot.precapture?"FUSION OFF · FLASH":shot.raw?"FUSION OFF · RAW":"FUSION OFF · MODALITA";
         if (o.extraZoom > 1f) { o.portrait = false; }
@@ -1348,8 +1352,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             ui.post(()->{fusionReport=r.status;delivered(r.uri,r.thumb,false);hud.showToast(r.status);});
         } catch(Exception|OutOfMemoryError ex) {
             android.util.Log.e("AmpyCam2","Fusion",ex);
-            ui.post(()->{fusionReport="FUSION FALLITA";hud.showToast("FUSION FALLITA · CONTROLLA ORIGINALE");});
-        } finally { batch.frames.clear(); ui.post(()->{if(activeFusion==shot){activeFusion=null;fusionBusy=false;}}); }
+            ui.post(()->{fusionReport="FUSION FALLITA · "+ex.getClass().getSimpleName();hud.showToast(fusionReport);});
+        } finally { batch.frames.clear(); ui.post(()->{if(activeFusion==shot){if(fusionDeadline!=null)fusionTimer.removeCallbacks(fusionDeadline);fusionDeadline=null;activeFusion=null;fusionBusy=false;}}); }
     }
 
     @Override public void onJpeg(CameraEngine.Shot shot, int index, byte[] jpeg) {
@@ -1365,7 +1369,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                     batch.add(jpeg);
                     int received=++batch.received;ui.post(()->fusionReport="FUSION "+received+"/"+batch.expected+" · RAM");
                     if(received>=batch.expected)finishFusion(shot);
-                }catch(Exception|OutOfMemoryError ex){android.util.Log.e("AmpyCam2","Burst",ex);finishFusion(shot);}
+                }catch(Exception|OutOfMemoryError ex){android.util.Log.e("AmpyCam2","Burst",ex);eng.cancelSequence(shot);finishFusion(shot);}
             });
             return;
         }

@@ -119,7 +119,7 @@ final class MultiFrame {
             if(k==best)continue;Grid g=grids.get(k);
             if(g.w!=a.w||g.h!=a.h||g.sharp<a.sharp*.55)continue;
             double min=Double.MAX_VALUE;int dx=0,dy=0;
-            for(int y=-9;y<=9;y++)for(int x=-9;x<=9;x++){double c=cost(a,g,x,y);if(c<min){min=c;dx=x;dy=y;}}
+            for(int y=-9;y<=9;y++)for(int x=-9;x<=9;x++){double c=cost(a,g,x,y);if(c<min-1e-8||(Math.abs(c-min)<=1e-8&&x*x+y*y<dx*dx+dy*dy)){min=c;dx=x;dy=y;}}
             if(min>Math.max(7,a.sharp*1.1)||Math.abs(dx)==9||Math.abs(dy)==9)continue;
             double xm=cost(a,g,dx-1,dy),xp=cost(a,g,dx+1,dy),ym=cost(a,g,dx,dy-1),yp=cost(a,g,dx,dy+1);
             double subx=offset(xm,min,xp),suby=offset(ym,min,yp);
@@ -141,7 +141,7 @@ final class MultiFrame {
                     merged[at]=blend(merged[at],c,weight/(count+weight));
                     weights[q]=(byte)(count+1);used++;
                 }
-                if(used>=Math.max(4,rw*rh/4)){accepted++;if(sr!=null)sr.add(src,sx,sy);}
+                if(used>0){accepted++;if(sr!=null&&used>=Math.max(4,rw*rh/4))sr.add(src,sx,sy);}
             }finally{b.recycle();}
         }
         Fused out=new Fused();out.reference=frames.get(best);out.count=accepted;out.sourceW=cw;out.sourceH=ch;

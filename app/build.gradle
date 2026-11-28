@@ -8,8 +8,8 @@ android {
         applicationId 'it.ampy.ampycam2'
         minSdk 26
         targetSdk 36
-        versionCode 12
-        versionName '2.0.0-beta.5'
+        versionCode 13
+        versionName '2.0.0-beta.6'
     }
     // Stable signing only through GitHub Actions secrets. Never commit a keystore.
     if (System.getenv('AMPYCAM_KEYSTORE_PATH') != null) {

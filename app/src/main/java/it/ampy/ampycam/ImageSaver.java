@@ -96,8 +96,8 @@ public final class ImageSaver {
             tmp=File.createTempFile("fusion_",".jpg",c.getCacheDir());
             try(FileOutputStream stream=new FileOutputStream(tmp)){if(!bmp.compress(Bitmap.CompressFormat.JPEG,95,stream))throw new java.io.IOException("Fusion encode");}
             try{ExifInterface dst=new ExifInterface(tmp.getAbsolutePath());copyExif(src,dst);dst.setAttribute(ExifInterface.TAG_ORIENTATION,"1");stamp(dst,o,PictureStyle.of(o.style));dst.saveAttributes();}catch(Exception e){Log.w(TAG,"Fusion EXIF",e);}
-            baseline=new Result();baseline.name=(o.fused>=2?"FUSION_":"SINGLE_")+name(fileNo,"JPG");
-            baseline.uri=insert(c,tmp,baseline.name,"image/jpeg",true);
+            Result published=new Result();published.name=(o.fused>=2?"FUSION_":"SINGLE_")+name(fileNo,"JPG");
+            published.uri=insert(c,tmp,published.name,"image/jpeg",true);baseline=published;
             baseline.status=(o.fused>=2?"FUSION ":"SINGOLO ")+o.fused+"/"+o.receivedFrames+"/"+o.requestedFrames+" · SALVO";
             try{baseline.thumb=thumb(tmp.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
             onSaved.accept(baseline);
@@ -109,7 +109,8 @@ public final class ImageSaver {
         }catch(Exception|OutOfMemoryError e){
             Log.e(TAG,"Fusion fallback",e);
             Result safe=baseline!=null?baseline:batch.original;
-            safe.status=(baseline!=null?"FUSION BASE SALVA":"ORIGINALE SALVO")+" · "+e.getClass().getSimpleName();
+            if(safe==null||safe.uri==null)throw new java.io.IOException("Nessuna immagine pubblicata",e);
+            safe.status=(baseline!=null?"BASE SALVA":"ORIGINALE SALVO")+" · "+e.getClass().getSimpleName();
             return safe;
         }finally{if(bmp!=null&&!bmp.isRecycled())bmp.recycle();if(tmp!=null)tmp.delete();if(refFile!=null)refFile.delete();}
     }
@@ -137,7 +138,8 @@ public final class ImageSaver {
                 ExifInterface dst=new ExifInterface(out.getAbsolutePath());copyExif(src,dst);
                 dst.setAttribute(ExifInterface.TAG_ORIENTATION,"1");stamp(dst,o,ps);dst.saveAttributes();
             }catch(Exception ex){Log.w(TAG,"EXIF optional",ex);}
-            Result r=new Result();r.name=(o.requestedFrames>1?(o.fused>=2?"AI_FUSION_":"AI_SINGLE_"):"")+name(fileNo,"JPG");
+            Result r=new Result();boolean neural=o.detailBackend.contains("TFLite")||o.detailBackend.contains("NNAPI");
+            r.name=(o.requestedFrames>1?((neural?"AI_":"ENH_")+(o.fused>=2?"FUSION_":"SINGLE_")):"")+name(fileNo,"JPG");
             r.uri=insert(c,out,r.name,"image/jpeg",true);
             r.status=(o.requestedFrames>1?"FUSION "+o.fused+"/"+o.receivedFrames+"/"+o.requestedFrames+(o.drizzle?" · SR2×":o.fused>=2?" · DENOISE":" · NO FUSION"):"SALVATA")+" · "+o.detailBackend+(o.flashBurst?" · FLASH "+o.flashFired+"/"+o.flashReported:"");
             try{r.thumb=thumb(out.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
