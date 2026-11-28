@@ -102,7 +102,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private TextView sharpGuide;
     private float guideScore = 0;
     private final LocalDetail.LiveGuide neuralGuide = new LocalDetail.LiveGuide();
-    private String guideBackend = "CPU";
+    private String guideBackend = "AI INIT";
+    private boolean fusionBusy;
     private android.graphics.RuntimeShader liveShader;
     private boolean shaderDisabled;
     private void updateLiveDetail(float gain) {
@@ -828,7 +829,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         if (info == null) return;
         // Freeze only during asynchronous recording setup; track software zoom while recording.
         if (videoOut != null && !hud.recording) return;
-        zoom = Math.max(info.minZoom, Math.min(100f, z));
+        zoom = Math.max(info.minZoom, Math.min(1000f, z));
         if (videoOut != null && hud.recording) {
             videoSuper |= zoom >= 5f;
             float factor = extraZoom();
@@ -849,7 +850,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private void buildZoomChips() {
         zoomRow.removeAllViews(); rotatables.removeAll(zoomChips); zoomChips.clear();
         if (info == null) return;
-        float[] stops = {0.5f, 1f, 2f, 5f, 10f, 20f, 30f, 50f, 75f, 100f};
+        float[] stops = {0.5f, 1f, 2f, 5f, 10f, 20f, 30f, 50f, 75f, 100f, 200f, 500f, 1000f};
         for (float z : stops) {
             if (z < info.minZoom - 0.01f) continue;
             if (z == 0.6f && info.minZoom > 0.55f) continue;
@@ -1116,6 +1117,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
 
     private void takePicture(boolean withFx) {
         if (info == null) return;
+        if (fusionBusy) { hud.showToast("FUSION IN CORSO"); return; }
         CameraEngine.Shot shot = new CameraEngine.Shot();
         shot.orientation = jpegOrientation();
         shot.jpegQ = st.jpegQ;
@@ -1153,7 +1155,17 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = st.jpegQ; o.dial = CamState.DIAL[d];
         o.portrait = st.mode == CamState.M_PORTRAIT; o.blur = st.portraitBlur;
         o.mirror = info.front && pr.b("mirrorFront", true);
-        o.extraZoom = extraZoom(); o.requestedZoom = zoom;
+        o.extraZoom = extraZoom(); o.requestedZoom = zoom; o.enhance = zoom >= 5f;
+        shot.frozenZoom = Math.min(info.maxZoom, zoom);
+        if (!shot.yuv && !shot.raw && !shot.precapture && shot.frames.size()==1 && st.drive==0) {
+            int n=zoom>=100f?8:zoom>=20f?6:zoom>=5f?5:3;
+            long[] exp=shot.frames.get(0);
+            for(int i=1;i<n;i++)shot.frames.add(exp.clone());
+            shot.meta.put("fusion",new MultiFrame.Batch(n));
+            fusionBusy=true;
+            hud.showToast("FUSION · "+n+" SCATTI");
+            ui.postDelayed(()->{if(!saver.isShutdown())saver.execute(()->finishFusion(shot));},25000);
+        }
         if (o.extraZoom > 1f) { o.portrait = false; hud.showToast("SUPER ZOOM · JPEG ELABORATO"); }
         if (o.portrait) o.subject = mainFace();
         shot.meta.put("opts", o);
@@ -1283,13 +1295,43 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         }
     }
 
+    private void finishFusion(CameraEngine.Shot shot) {
+        MultiFrame.Batch batch=(MultiFrame.Batch)shot.meta.get("fusion");
+        if(batch==null || batch.finished)return;
+        batch.finished=true;
+        try {
+            if(batch.original==null)throw new java.io.IOException("Nessun JPEG ricevuto");
+            ImageSaver.Opts o=(ImageSaver.Opts)shot.meta.get("opts");
+            ImageSaver.Result r=ImageSaver.saveFusion(this,batch,o,fileNoFor(shot,0));
+            ui.post(()->{delivered(r.uri,r.thumb,false);hud.showToast(r.status);});
+        } catch(Exception|OutOfMemoryError ex) {
+            android.util.Log.e("AmpyCam2","Fusion",ex);
+            ui.post(()->hud.showToast("FUSION FALLITA · CONTROLLA ORIGINALE"));
+        } finally { batch.frames.clear(); ui.post(()->fusionBusy=false); }
+    }
+
     @Override public void onJpeg(CameraEngine.Shot shot, int index, byte[] jpeg) {
+        MultiFrame.Batch batch=(MultiFrame.Batch)shot.meta.get("fusion");
+        if(batch!=null){
+            saver.execute(()->{
+                if(batch.finished)return;
+                try {
+                    if(batch.original==null){
+                        batch.original=ImageSaver.saveOriginal(this,jpeg,fileNoFor(shot,0));
+                        ui.post(()->{delivered(batch.original.uri,batch.original.thumb,false);hud.showToast("ORIGINALE SALVO · FUSION");});
+                    }
+                    batch.add(jpeg);
+                    if(++batch.received>=batch.expected)finishFusion(shot);
+                }catch(Exception|OutOfMemoryError ex){android.util.Log.e("AmpyCam2","Burst",ex);finishFusion(shot);}
+            });
+            return;
+        }
         int no = fileNoFor(shot, index);
         ImageSaver.Opts o = (ImageSaver.Opts) shot.meta.get("opts");
         saver.execute(() -> {
             try {
                 ImageSaver.Result r = ImageSaver.saveJpeg(this, jpeg, o, no);
-                ui.post(() -> delivered(r.uri, r.thumb, false));
+                ui.post(() -> { delivered(r.uri, r.thumb, false); hud.showToast(r.status); });
             } catch (Exception e) { ui.post(() -> hud.showToast("ERRORE SALVATAGGIO: " + e.getMessage())); }
         });
     }
@@ -1315,7 +1357,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                 try {
                     byte[] j = ImageSaver.withOrientation(this, s.jpeg(96), shot.orientation);
                     ImageSaver.Result r = ImageSaver.saveJpeg(this, j, o, no);
-                    ui.post(() -> { endNight(); delivered(r.uri, r.thumb, false); });
+                    ui.post(() -> { endNight(); delivered(r.uri, r.thumb, false); hud.showToast(r.status); });
                 } catch (Exception e) { ui.post(() -> { endNight(); hud.showToast("NOTTE: " + e.getMessage()); }); }
             });
         }
@@ -1325,6 +1367,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
 
     @Override public void onShotFailed(CameraEngine.Shot shot, String why) {
         ui.post(() -> { if (shot.yuv) { stacker = null; endNight(); } hud.showToast("⚠ " + why); });
+        if(shot.meta.get("fusion")!=null && !saver.isShutdown()) saver.execute(()->finishFusion(shot));
     }
 
     @Override public void onRecording(boolean started) {
@@ -1451,7 +1494,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                     Analyzer.Out o = an.run(b, met, ax, ay, zebra, zl, peaking, peakColor, pl);
                     float score = LocalDetail.guide(b, ax, ay);
                     float strength = neuralGuide.evaluate(getApplicationContext(), b, ax, ay);
-                    String backend = neuralGuide.backend;
+                    String backend = neuralGuide.status();
                     ui.post(() -> {
                         analysisBusy = false; guideScore = score; guideBackend = backend;
                         updateSharpGuide(score); onAnalysis(o);

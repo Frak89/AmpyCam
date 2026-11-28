@@ -38,7 +38,7 @@ final class LocalDetail {
         // Never replace a high-resolution crop with a smaller neural working image.
         Bitmap work=crop;
         if(Math.max(cw,ch)<=768) {
-            float pre=Math.min(2f,768f/Math.max(cw,ch));
+            float pre=Math.min(4f,768f/Math.max(cw,ch));
             ww=Math.max(1,Math.round(cw*pre)); hh=Math.max(1,Math.round(ch*pre));
             work=Bitmap.createScaledBitmap(crop,ww,hh,true);
             if(work!=crop)crop.recycle();
@@ -83,6 +83,8 @@ final class LocalDetail {
         private Interpreter net;
         private NnApiDelegate delegate;
         private boolean tried, cpuOnly;
+        private long runs; private long millis;
+        String status(){return runs==0?backend+" · 0":backend+" · "+runs+" / "+millis+"ms";}
         private float gain=.20f;
         String backend="CPU";
         private final float[][][][] in=new float[1][TILE][TILE][1],out=new float[1][TILE][TILE][1];
@@ -104,7 +106,8 @@ final class LocalDetail {
             for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++)
                 in[0][j][i][0]=y(bitmap.getPixel(Math.max(0,Math.min(w-1,left+i)),Math.max(0,Math.min(h-1,top+j))))/255f;
             try {
-                net.run(in,out);
+                long start=android.os.SystemClock.elapsedRealtime();
+                net.run(in,out); runs++; millis=android.os.SystemClock.elapsedRealtime()-start;
                 double sum=0;
                 for(int j=4;j<TILE-4;j++)for(int i=4;i<TILE-4;i++){
                     float d=out[0][j][i][0]-in[0][j][i][0];

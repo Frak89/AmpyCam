@@ -36,3 +36,12 @@ converter=tf.lite.TFLiteConverter.from_saved_model('/tmp/ampy_detail_saved')
 p=Path('app/src/main/assets/detail.tflite');p.parent.mkdir(parents=True,exist_ok=True)
 p.write_bytes(converter.convert())
 print('Model:',p,p.stat().st_size)
+
+# Verify the exported model with real inference, not just serialization.
+interpreter=tf.lite.Interpreter(model_path=str(p))
+interpreter.allocate_tensors()
+interpreter.set_tensor(interpreter.get_input_details()[0]['index'],lo[-1:])
+interpreter.invoke()
+result=interpreter.get_tensor(interpreter.get_output_details()[0]['index'])
+assert result.shape==(1,64,64,1) and np.isfinite(result).all()
+print('TFLite inference PASS; input MAE',float(np.mean(np.abs(lo[-1:]-hi[-1:]))),'output MAE',float(np.mean(np.abs(result-hi[-1:]))))

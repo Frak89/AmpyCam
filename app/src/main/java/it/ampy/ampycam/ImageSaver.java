@@ -43,14 +43,14 @@ public final class ImageSaver {
     static final String TAG = "AmpyCam";
     public static final String FOLDER = "DCIM/AmpyCam2";
 
-    public static final class Result { public Uri uri; public Bitmap thumb; public String name; public int[] histogram; }
+    public static final class Result { public Uri uri; public Bitmap thumb; public String name, status; public int[] histogram; }
 
     /** Options frozen at shutter time. */
     public static final class Opts {
         public String style = "standard"; public float aspect = 4 / 3f; public int quality = 95;
         public boolean portrait; public RectF subject; public int blur = 60; public String model = "AmpyCam";
         public String lens = ""; public String dial = "P"; public boolean mirror;
-        public float extraZoom = 1f, requestedZoom = 1f; public String detailBackend = "none";
+        public float extraZoom = 1f, requestedZoom = 1f; public boolean enhance; public String detailBackend = "none"; public int fused=1;
     }
 
     private ImageSaver() { }
@@ -59,52 +59,68 @@ public final class ImageSaver {
 
     /* ---------------------------------------------------------------- JPEG */
 
-    public static Result saveJpeg(Context c, byte[] jpeg, Opts o, int fileNo) throws Exception {
-        File cache = new File(c.getCacheDir(), "shot_" + System.nanoTime() + ".jpg");
-        File out = new File(c.getCacheDir(), "out_" + System.nanoTime() + ".jpg");
-        try (FileOutputStream f = new FileOutputStream(cache)) { f.write(jpeg); }
-        ExifInterface src = new ExifInterface(cache.getAbsolutePath());
-        int orient = src.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
-        PictureStyle ps = PictureStyle.of(o.style);
-        BitmapFactory.Options bo = new BitmapFactory.Options();
-        bo.inJustDecodeBounds = true; BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bo);
-        boolean rotated = orient == ExifInterface.ORIENTATION_ROTATE_90 || orient == ExifInterface.ORIENTATION_ROTATE_270;
-        int w = rotated ? bo.outHeight : bo.outWidth, h = rotated ? bo.outWidth : bo.outHeight;
-        float native_ = Math.max(w, h) / (float) Math.min(w, h);
-        boolean needCrop = Math.abs(native_ - o.aspect) > 0.02f;
-        boolean process = needCrop || !ps.isIdentity() || o.portrait || o.mirror || o.extraZoom > 1.001f;
-        File finalFile = cache;
-        if (process) {
-            Bitmap bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
-            bmp = orient(bmp, orient, o.mirror);
-            if (needCrop) bmp = crop(bmp, o.aspect);
-            if (o.extraZoom > 1.001f) bmp = LocalDetail.restore(c, bmp, o);
-            if (o.portrait) bmp = portrait(bmp, o.subject, o.blur);
-            if (!ps.isIdentity()) bmp = style(bmp, ps);
-            try (FileOutputStream f = new FileOutputStream(out)) { bmp.compress(Bitmap.CompressFormat.JPEG, o.quality, f); }
-            bmp.recycle();
-            ExifInterface dst = new ExifInterface(out.getAbsolutePath());
-            copyExif(src, dst);
-            dst.setAttribute(ExifInterface.TAG_ORIENTATION, String.valueOf(ExifInterface.ORIENTATION_NORMAL));
-            stamp(dst, o, ps);
-            dst.saveAttributes();
-            finalFile = out;
-        } else {
-            stamp(src, o, ps);
-            src.saveAttributes();
-        }
-        Result r = new Result();
-        r.name = name(fileNo, "JPG");
-        r.uri = insert(c, finalFile, r.name, "image/jpeg", true);
-        r.thumb = thumb(finalFile.getAbsolutePath(), 320);
-        cache.delete(); out.delete();
-        return r;
+    public static Result saveOriginal(Context c, byte[] jpeg,int fileNo)throws Exception {
+        File tmp=File.createTempFile("original_",".jpg",c.getCacheDir());
+        try {
+            BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(jpeg,0,jpeg.length,b);
+            if(b.outWidth<=0||b.outHeight<=0)throw new java.io.IOException("JPEG invalido");
+            try(FileOutputStream s=new FileOutputStream(tmp)){s.write(jpeg);}
+            Result r=new Result();r.name="ORIG_"+name(fileNo,"JPG");
+            r.uri=insert(c,tmp,r.name,"image/jpeg",true);r.status="ORIGINALE SALVO";
+            try{r.thumb=thumb(tmp.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
+            return r;
+        }finally{tmp.delete();}
+    }
+    public static Result saveJpeg(Context c,byte[] jpeg,Opts o,int fileNo)throws Exception{
+        Result original=saveOriginal(c,jpeg,fileNo);
+        return enhanced(c,jpeg,null,o,fileNo,original);
+    }
+    static Result saveFusion(Context c,MultiFrame.Batch batch,Opts o,int fileNo)throws Exception{
+        try{
+            MultiFrame.Fused fused=MultiFrame.merge(batch.frames,o.extraZoom);
+            o.fused=fused.count;
+            return enhanced(c,fused.reference,fused.bitmap,o,fileNo,batch.original);
+        }catch(Exception|OutOfMemoryError e){Log.e(TAG,"Fusion fallback",e);batch.original.status="ORIGINALE SALVO · FUSION FALLITA";return batch.original;}
+    }
+    private static Result enhanced(Context c,byte[] jpeg,Bitmap supplied,Opts o,int fileNo,Result original){
+        Bitmap bmp=supplied;File cache=null,out=null;
+        try{
+            cache=File.createTempFile("shot_",".jpg",c.getCacheDir());
+            out=File.createTempFile("out_",".jpg",c.getCacheDir());
+            try(FileOutputStream s=new FileOutputStream(cache)){s.write(jpeg);}
+            ExifInterface src=new ExifInterface(cache.getAbsolutePath());
+            int orientation=src.getAttributeInt(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL);
+            if(bmp==null)bmp=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
+            if(bmp==null)throw new java.io.IOException("Decode");
+            bmp=orient(bmp,orientation,o.mirror);
+            if(Math.abs(Math.max(bmp.getWidth(),bmp.getHeight())/(float)Math.min(bmp.getWidth(),bmp.getHeight())-o.aspect)>.02f)bmp=crop(bmp,o.aspect);
+            if(o.enhance||o.extraZoom>1.001f||o.fused>1)bmp=LocalDetail.restore(c,bmp,o);
+            if(o.portrait)bmp=portrait(bmp,o.subject,o.blur);
+            PictureStyle ps=PictureStyle.of(o.style);
+            if(!ps.isIdentity())bmp=style(bmp,ps);
+            try(FileOutputStream stream=new FileOutputStream(out)){
+                if(!bmp.compress(Bitmap.CompressFormat.JPEG,Math.max(90,o.quality),stream))throw new java.io.IOException("JPEG encode");
+            }
+            bmp.recycle();bmp=null;
+            try{
+                ExifInterface dst=new ExifInterface(out.getAbsolutePath());copyExif(src,dst);
+                dst.setAttribute(ExifInterface.TAG_ORIENTATION,"1");stamp(dst,o,ps);dst.saveAttributes();
+            }catch(Exception ex){Log.w(TAG,"EXIF optional",ex);}
+            Result r=new Result();r.name=name(fileNo,"JPG");
+            r.uri=insert(c,out,r.name,"image/jpeg",true);
+            r.status="SALVATA · "+o.fused+" FRAME · "+o.detailBackend;
+            try{r.thumb=thumb(out.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
+            return r;
+        }catch(Exception|OutOfMemoryError ex){
+            Log.e(TAG,"Enhancement fallback",ex);original.status="ORIGINALE SALVO · ELABORAZIONE FALLITA";return original;
+        }finally{if(bmp!=null&&!bmp.isRecycled())bmp.recycle();if(cache!=null)cache.delete();if(out!=null)out.delete();}
     }
 
     private static void stamp(ExifInterface e, Opts o, PictureStyle ps) {
         e.setAttribute(ExifInterface.TAG_SOFTWARE, "AmpyCam2 · " + ps.name + " · " + o.dial);
         e.setAttribute(ExifInterface.TAG_ARTIST, "AmpyCam");
-        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; restoration=" + o.detailBackend);
+        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; frames=" + o.fused + "; restoration=" + o.detailBackend);
     }
 
     private static final String[] TAGS = {
@@ -349,11 +365,15 @@ public final class ImageSaver {
         }
         Uri u = cr.insert(coll, v);
         if (u == null) throw new IllegalStateException("MediaStore insert fallito");
-        try (OutputStream os = cr.openOutputStream(u); InputStream is = new FileInputStream(f)) {
-            byte[] b = new byte[65536]; int n; while ((n = is.read(b)) > 0) os.write(b, 0, n);
-        }
-        if (Build.VERSION.SDK_INT >= 29) { ContentValues d = new ContentValues(); d.put(MediaStore.MediaColumns.IS_PENDING, 0); cr.update(u, d, null, null); }
-        return u;
+        try {
+            try (OutputStream os = cr.openOutputStream(u,"w"); InputStream is = new FileInputStream(f)) {
+                if(os==null)throw new java.io.IOException("MediaStore stream");
+                byte[] b = new byte[65536]; int n; while ((n = is.read(b)) > 0) os.write(b, 0, n);
+                os.flush();
+            }
+            if (Build.VERSION.SDK_INT >= 29) { ContentValues d = new ContentValues(); d.put(MediaStore.MediaColumns.IS_PENDING, 0); if(cr.update(u, d, null, null)!=1)throw new java.io.IOException("MediaStore publish"); }
+            return u;
+        }catch(Exception e){try{cr.delete(u,null,null);}catch(Exception ignored){}throw e;}
     }
 
     /** Pending MP4 entry: returns {uri, pfd}. Call finishVideo afterwards. */

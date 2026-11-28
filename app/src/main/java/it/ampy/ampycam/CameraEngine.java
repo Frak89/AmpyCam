@@ -86,6 +86,7 @@ public class CameraEngine {
     /** A photo request: one or more frames. */
     public static final class Shot {
         public final long id = System.nanoTime();
+        public float frozenZoom = Float.NaN;
         public final List<long[]> frames = new ArrayList<>(); // per frame: {expNs, iso} or {0, evOffsetIdx} for auto
         public boolean manual, raw, yuv, precapture; public int orientation, jpegQ = 95; public float evOffsetStops;
         public final Map<String, Object> meta = new HashMap<>();
@@ -431,17 +432,20 @@ public class CameraEngine {
         });
     }
 
-    private void apply(CaptureRequest.Builder b, Controls c, boolean still) {
-        b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
-        // zoom
+    private void applyZoom(CaptureRequest.Builder b, float requested) {
         if (info.zoomRatioApi && Build.VERSION.SDK_INT >= 30) {
-            b.set(CaptureRequest.CONTROL_ZOOM_RATIO, Math.max(info.minZoom, Math.min(info.maxZoom, c.zoom)));
+            b.set(CaptureRequest.CONTROL_ZOOM_RATIO, Math.max(info.minZoom, Math.min(info.maxZoom, requested)));
         } else if (info.active != null) {
-            float z = Math.max(1, Math.min(info.maxZoom, c.zoom));
+            float z = Math.max(1, Math.min(info.maxZoom, requested));
             int w = (int) (info.active.width() / z), hh = (int) (info.active.height() / z);
-            int x = (info.active.width() - w) / 2, y = (info.active.height() - hh) / 2;
+            int x = info.active.left + (info.active.width() - w) / 2, y = info.active.top + (info.active.height() - hh) / 2;
             b.set(CaptureRequest.SCALER_CROP_REGION, new Rect(x, y, x + w, y + hh));
         }
+    }
+
+    private void apply(CaptureRequest.Builder b, Controls c, boolean still) {
+        b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
+        applyZoom(b, c.zoom);
         // exposure
         if (c.aeManual && info.manualSensor) {
             long exp = Math.max(info.minExp, Math.min(info.maxExp, c.expNs));
@@ -562,6 +566,7 @@ public class CameraEngine {
                     if (shot.raw && rawReader != null) b.addTarget(rawReader.getSurface());
                     Controls c = ctl;
                     apply(b, c, true);
+                    if (Float.isFinite(shot.frozenZoom)) applyZoom(b, shot.frozenZoom);
                     if (f[0] > 0) {
                         b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF);
                         b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, Math.max(info.minExp, Math.min(info.maxExp, f[0])));
