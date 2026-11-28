@@ -5,11 +5,11 @@ android {
     namespace 'it.ampy.ampycam'
     compileSdk 36
     defaultConfig {
-        applicationId 'it.ampy.ampycam'
+        applicationId 'it.ampy.ampycam2'
         minSdk 26
         targetSdk 36
-        versionCode 7
-        versionName '1.1.0'
+        versionCode 8
+        versionName '2.0.0-beta.1'
     }
     // Stable signing only through GitHub Actions secrets. Never commit a keystore.
     if (System.getenv('AMPYCAM_KEYSTORE_PATH') != null) {
@@ -34,4 +34,10 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    implementation 'org.tensorflow:tensorflow-lite:2.16.1'
+    implementation 'androidx.media3:media3-transformer:1.5.1'
+    implementation 'androidx.media3:media3-effect:1.5.1'
 }

@@ -41,7 +41,7 @@ import java.util.Locale;
 /** JPEG / DNG / MP4 writing into DCIM/AmpyCam with Canon-like names and EXIF. */
 public final class ImageSaver {
     static final String TAG = "AmpyCam";
-    public static final String FOLDER = "DCIM/AmpyCam";
+    public static final String FOLDER = "DCIM/AmpyCam2";
 
     public static final class Result { public Uri uri; public Bitmap thumb; public String name; public int[] histogram; }
 
@@ -50,6 +50,7 @@ public final class ImageSaver {
         public String style = "standard"; public float aspect = 4 / 3f; public int quality = 95;
         public boolean portrait; public RectF subject; public int blur = 60; public String model = "AmpyCam";
         public String lens = ""; public String dial = "P"; public boolean mirror;
+        public float extraZoom = 1f, requestedZoom = 1f; public String detailBackend = "none";
     }
 
     private ImageSaver() { }
@@ -71,12 +72,13 @@ public final class ImageSaver {
         int w = rotated ? bo.outHeight : bo.outWidth, h = rotated ? bo.outWidth : bo.outHeight;
         float native_ = Math.max(w, h) / (float) Math.min(w, h);
         boolean needCrop = Math.abs(native_ - o.aspect) > 0.02f;
-        boolean process = needCrop || !ps.isIdentity() || o.portrait || o.mirror;
+        boolean process = needCrop || !ps.isIdentity() || o.portrait || o.mirror || o.extraZoom > 1.001f;
         File finalFile = cache;
         if (process) {
             Bitmap bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
             bmp = orient(bmp, orient, o.mirror);
             if (needCrop) bmp = crop(bmp, o.aspect);
+            if (o.extraZoom > 1.001f) bmp = LocalDetail.restore(c, bmp, o);
             if (o.portrait) bmp = portrait(bmp, o.subject, o.blur);
             if (!ps.isIdentity()) bmp = style(bmp, ps);
             try (FileOutputStream f = new FileOutputStream(out)) { bmp.compress(Bitmap.CompressFormat.JPEG, o.quality, f); }
@@ -100,9 +102,9 @@ public final class ImageSaver {
     }
 
     private static void stamp(ExifInterface e, Opts o, PictureStyle ps) {
-        e.setAttribute(ExifInterface.TAG_SOFTWARE, "AmpyCam 1.0 · " + ps.name + " · " + o.dial);
+        e.setAttribute(ExifInterface.TAG_SOFTWARE, "AmpyCam2 · " + ps.name + " · " + o.dial);
         e.setAttribute(ExifInterface.TAG_ARTIST, "AmpyCam");
-        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name);
+        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; restoration=" + o.detailBackend);
     }
 
     private static final String[] TAGS = {

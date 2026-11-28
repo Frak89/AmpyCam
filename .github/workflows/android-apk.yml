@@ -1,8 +1,8 @@
-name: Build AmpyCam APK
+name: Build AmpyCam2 APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, "ampycam-*" ]
+    branches: [ "ampycam2" ]
     paths:
       - 'app/**'
       - 'build.gradle'
@@ -52,24 +52,32 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+      - name: Python for local detail model
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Train and export local model
+        run: |
+          pip install tensorflow-cpu==2.16.1
+          python tools/train_detail.py
       - name: Build APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
       - name: Rename APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk out/AmpyCam.apk
+          cp app/build/outputs/apk/debug/app-debug.apk out/AmpyCam2.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AmpyCam-APK
-          path: out/AmpyCam.apk
+          name: AmpyCam2-APK
+          path: out/AmpyCam2.apk
           if-no-files-found: error
       - name: Publish rolling release (download from phone)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest out/AmpyCam.apk \
-            --title "AmpyCam — ultima build" \
-            --notes "APK compilato automaticamente dal commit ${GITHUB_SHA::7}. Scarica AmpyCam.apk e installalo." \
+          gh release delete ampycam2-beta --yes --cleanup-tag || true
+          gh release create ampycam2-beta out/AmpyCam2.apk \
+            --target "$GITHUB_SHA" --title "AmpyCam2 — beta" \
+            --notes "APK compilato automaticamente dal commit ${GITHUB_SHA::7}. Scarica AmpyCam2.apk e installalo." \
             --prerelease

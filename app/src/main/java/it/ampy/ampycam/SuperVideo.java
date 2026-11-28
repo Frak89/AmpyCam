@@ -1,0 +1,44 @@
+package it.ampy.ampycam;
+
+import android.content.Context;
+import android.graphics.Matrix;
+import android.net.Uri;
+import androidx.media3.common.Effect;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.effect.MatrixTransformation;
+import androidx.media3.transformer.Composition;
+import androidx.media3.transformer.EditedMediaItem;
+import androidx.media3.transformer.Effects;
+import androidx.media3.transformer.ExportException;
+import androidx.media3.transformer.ExportResult;
+import androidx.media3.transformer.Transformer;
+import java.io.File;
+import java.util.Collections;
+
+/** GPU center crop, encoded after recording; original and its audio are preserved. */
+@UnstableApi final class SuperVideo {
+    interface Done { void result(Uri uri,Exception error); }
+    static void export(Context context,Uri original,float factor,Done done){
+        Context c=context.getApplicationContext();
+        File file=new File(c.getCacheDir(),"super_"+System.nanoTime()+".mp4");
+        try {
+            MatrixTransformation zoom=timeUs->{Matrix m=new Matrix();m.setScale(factor,factor);return m;};
+            EditedMediaItem item=new EditedMediaItem.Builder(MediaItem.fromUri(original))
+                .setEffects(new Effects(Collections.emptyList(),Collections.<Effect>singletonList(zoom))).build();
+            Transformer t=new Transformer.Builder(c).addListener(new Transformer.Listener(){
+                @Override public void onCompleted(Composition comp,ExportResult result){
+                    new Thread(()->{
+                        Uri output=null;Exception error=null;
+                        try{output=ImageSaver.insert(c,file,"SUPER_"+System.currentTimeMillis()+".mp4","video/mp4",false);}
+                        catch(Exception e){error=e;}finally{file.delete();}
+                        final Uri u=output;final Exception e=error;
+                        new android.os.Handler(android.os.Looper.getMainLooper()).post(()->done.result(u,e));
+                    },"ampy-video-export").start();
+                }
+                @Override public void onError(Composition comp,ExportResult result,ExportException ex){file.delete();done.result(null,ex);}
+            }).build();
+            t.start(item,file.getAbsolutePath());
+        }catch(Exception ex){file.delete();done.result(null,ex);}
+    }
+}

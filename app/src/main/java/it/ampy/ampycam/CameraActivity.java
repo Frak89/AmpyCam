@@ -99,6 +99,23 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private long lastExp = 10_000_000L; private int lastIso = 100; private float lastAperture = 1.85f, lastFocal = 6.8f;
     private double loopIso = 100, loopExp = 10_000_000; private float meterErr = 0;
     private float zoom = 1f;
+    private TextView sharpGuide;
+    private float guideScore = 0;
+    private float videoExtra = 1f;
+    private boolean videoExporting;
+    private float extraZoom() { return info == null ? 1f : Math.max(1f, zoom / Math.max(1f, info.maxZoom)); }
+    private void updateZoomPreview() {
+        if (tv == null || tv.getWidth() == 0) return;
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.setScale(extraZoom(), extraZoom(), tv.getWidth()/2f, tv.getHeight()/2f);
+        tv.setTransform(m);
+    }
+    private void updateSharpGuide(float score) {
+        if (sharpGuide == null || info == null) return;
+        sharpGuide.setText(String.format(Locale.US, "%.1f×  |  Camera %.1f×  |  Crop %.1f×  |  Focus %d/100",
+                zoom, Math.min(zoom, info.maxZoom), extraZoom(), Math.round(score)));
+        sharpGuide.setTextColor(score >= 65 ? 0xff77efb4 : score >= 35 ? 0xffffce72 : 0xffe6e9f1);
+    }
     private Uri lastUri; private boolean lastIsVideo;
     private Object[] videoOut;
     private boolean burstHeld;
@@ -313,7 +330,15 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         bottom.addView(proPanel, new LinearLayout.LayoutParams(-1, -2));
 
         zoomRow = new LinearLayout(this); zoomRow.setGravity(Gravity.CENTER); zoomRow.setPadding(0, dp(8), 0, dp(4));
-        bottom.addView(zoomRow, new LinearLayout.LayoutParams(-1, -2));
+        HorizontalScrollView zoomScroll = new HorizontalScrollView(this);
+        zoomScroll.setFillViewport(true); zoomScroll.setHorizontalScrollBarEnabled(false);
+        zoomScroll.addView(zoomRow);
+        bottom.addView(zoomScroll, new LinearLayout.LayoutParams(-1, -2));
+        sharpGuide = new TextView(this);
+        sharpGuide.setTextSize(11); sharpGuide.setGravity(Gravity.CENTER);
+        sharpGuide.setTextColor(0xffe6e9f1); sharpGuide.setBackgroundColor(0xb0070b13);
+        sharpGuide.setPadding(dp(4),dp(3),dp(4),dp(3));
+        bottom.addView(sharpGuide,new LinearLayout.LayoutParams(-1,-2));
 
         carousel = new Widgets.Carousel(this, th, CamState.MODE_NAMES);
         carousel.setSelected(st.mode);
@@ -449,6 +474,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pw, ph);
         lp.topMargin = top; lp.leftMargin = (W - pw) / 2;
         tv.setLayoutParams(lp);
+        tv.post(this::updateZoomPreview);
         previewRect.set(lp.leftMargin, top, lp.leftMargin + pw, top + ph);
         // capture frame inside the preview (3:2 and 1:1 are cropped from 4:3)
         float target = aspect(), cur = ph / (float) pw;
@@ -631,7 +657,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         }
         c.af = proAf();
         c.focus = st.focus;
-        c.zoom = zoom;
+        c.zoom = Math.min(info.maxZoom, zoom);
         c.video = st.mode == CamState.M_VIDEO;
         c.night = st.mode == CamState.M_NIGHT;
         c.stab = pr.b("stab", true);
@@ -742,8 +768,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
 
     private void tapFocus(float x, float y) {
         if (!captureRect.contains(x, y)) return;
-        st.afX = (x - previewRect.left) / previewRect.width();
-        st.afY = (y - previewRect.top) / previewRect.height();
+        st.afX = 0.5f + ((x - previewRect.left) / previewRect.width() - 0.5f) / extraZoom();
+        st.afY = 0.5f + ((y - previewRect.top) / previewRect.height() - 0.5f) / extraZoom();
         st.afPointSet = true;
         float s = dp(70);
         hud.af.set(x - s / 2, y - s / 2, x + s / 2, y + s / 2);
@@ -777,18 +803,24 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
 
     private void setZoom(float z, boolean animateChip) {
         if (info == null) return;
-        zoom = Math.max(info.minZoom, Math.min(Math.min(info.maxZoom, 30), z));
+        // The recording crop is fixed for accurate output framing. Hardware zoom can vary below its limit.
+        if (videoOut != null && (videoExtra > 1f || z > info.maxZoom)) {
+            hud.showToast("CROP VIDEO BLOCCATO DURANTE REC"); return;
+        }
+        zoom = Math.max(info.minZoom, Math.min(100f, z));
+        updateZoomPreview();
+        updateSharpGuide(guideScore);
         push();
-        hud.showToast(String.format(Locale.US, "%.1f×  ·  %dmm", zoom, Math.round(info.equiv35(lastFocal) * (info.zoomRatioApi ? 1 : zoom))));
+        if (animateChip) hud.showToast(String.format(Locale.US, "%.1f× · %s", zoom, extraZoom() > 1f ? "COMPUTATIONAL CROP" : "CAMERA2"));
         refresh();
     }
 
     private void buildZoomChips() {
         zoomRow.removeAllViews(); rotatables.removeAll(zoomChips); zoomChips.clear();
         if (info == null) return;
-        float[] stops = {0.5f, 0.6f, 1f, 2f, 5f, 10f};
+        float[] stops = {0.5f, 1f, 2f, 5f, 10f, 20f, 30f, 50f, 75f, 100f};
         for (float z : stops) {
-            if (z < info.minZoom - 0.01f || z > info.maxZoom + 0.01f) continue;
+            if (z < info.minZoom - 0.01f) continue;
             if (z == 0.6f && info.minZoom > 0.55f) continue;
             if (z == 0.5f && info.minZoom > 0.5f + 0.01f && info.minZoom < 0.7f) continue;
             String label = (z == Math.floor(z) ? String.valueOf((int) z) : String.valueOf(z)).replace(".0", "") + "×";
@@ -1056,7 +1088,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         CameraEngine.Shot shot = new CameraEngine.Shot();
         shot.orientation = jpegOrientation();
         shot.jpegQ = st.jpegQ;
-        shot.raw = wantRaw() && info.raw;
+        shot.raw = wantRaw() && info.raw && extraZoom() <= 1f;
         shot.precapture = info.flash && (st.flash == CamState.FL_ON || st.flash == CamState.FL_AUTO) && st.mode != CamState.M_NIGHT;
         int d = st.effDial();
         boolean tvMode = d == CamState.D_TV || d == CamState.D_M;
@@ -1090,6 +1122,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = st.jpegQ; o.dial = CamState.DIAL[d];
         o.portrait = st.mode == CamState.M_PORTRAIT; o.blur = st.portraitBlur;
         o.mirror = info.front && pr.b("mirrorFront", true);
+        o.extraZoom = extraZoom(); o.requestedZoom = zoom;
+        if (o.extraZoom > 1f) { o.portrait = false; hud.showToast("SUPER ZOOM · JPEG ELABORATO"); }
         if (o.portrait) o.subject = mainFace();
         shot.meta.put("opts", o);
         if (withFx) {
@@ -1114,9 +1148,11 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     /* ================================================================ video */
 
     private void toggleVideo() {
+        if (videoExporting) { hud.showToast("EXPORT VIDEO IN CORSO"); return; }
         if (!eng.isRecording() && videoOut == null) {
             try {
                 int no = pr.nextFileNumber();
+                videoExtra = extraZoom();
                 videoOut = ImageSaver.newVideo(this, no);
                 CameraEngine.VideoSpec v = new CameraEngine.VideoSpec();
                 List<Size> sizes = CameraEngine.videoSizes(info);
@@ -1269,10 +1305,25 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                 if (videoOut != null) {
                     Object[] out = videoOut; videoOut = null;
                     Uri u = (Uri) out[0];
+                    final float crop = videoExtra; videoExtra = 1f;
+                    videoExporting = crop > 1.001f;
                     saver.execute(() -> {
                         ImageSaver.finishVideo(this, u, (ParcelFileDescriptor) out[1], true);
                         Bitmap b = ImageSaver.videoThumb(this, u);
-                        ui.post(() -> delivered(u, b, true));
+                        ui.post(() -> {
+                            delivered(u, b, true);
+                            if (crop > 1.001f) {
+                                hud.showToast("SUPER VIDEO · EXPORT GPU");
+                                SuperVideo.export(this, u, crop, (enhanced, error) -> {
+                                    videoExporting = false;
+                                    if (enhanced == null) { hud.showToast("EXPORT FALLITO · ORIGINALE SALVO"); return; }
+                                    saver.execute(() -> {
+                                        Bitmap t = ImageSaver.videoThumb(this, enhanced);
+                                        ui.post(() -> delivered(enhanced, t, true));
+                                    });
+                                });
+                            }
+                        });
                     });
                 }
             }
@@ -1295,8 +1346,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                 boolean video = k == 1;
                 Uri coll = video ? android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI : android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
                 String sel; String[] args;
-                if (Build.VERSION.SDK_INT >= 29) { sel = android.provider.MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?"; args = new String[]{"DCIM/AmpyCam%"}; }
-                else { sel = android.provider.MediaStore.MediaColumns.DATA + " LIKE ?"; args = new String[]{"%/DCIM/AmpyCam/%"}; }
+                if (Build.VERSION.SDK_INT >= 29) { sel = android.provider.MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?"; args = new String[]{"DCIM/AmpyCam2%"}; }
+                else { sel = android.provider.MediaStore.MediaColumns.DATA + " LIKE ?"; args = new String[]{"%/DCIM/AmpyCam2/%"}; }
                 String[] cols = {android.provider.MediaStore.MediaColumns._ID, android.provider.MediaStore.MediaColumns.DATE_ADDED, android.provider.MediaStore.MediaColumns.MIME_TYPE};
                 try (android.database.Cursor c = getContentResolver().query(coll, cols, sel, args, android.provider.MediaStore.MediaColumns.DATE_ADDED + " DESC")) {
                     while (c != null && c.moveToNext()) {
@@ -1358,8 +1409,12 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             int zl = pr.i("zebraLevel", 245), pl = pr.i("peakLevel", 60);
             int met = st.metering; float ax = st.afPointSet ? st.afX : 0.5f, ay = st.afPointSet ? st.afY : 0.5f;
             analyzer.execute(() -> {
-                Analyzer.Out o = an.run(b, met, ax, ay, zebra, zl, peaking, peakColor, pl);
-                ui.post(() -> { analysisBusy = false; onAnalysis(o); });
+                try {
+                    Analyzer.Out o = an.run(b, met, ax, ay, zebra, zl, peaking, peakColor, pl);
+                    float score = LocalDetail.guide(b, ax, ay);
+                    ui.post(() -> { analysisBusy = false; guideScore = score; updateSharpGuide(score); onAnalysis(o); });
+                } catch (RuntimeException ex) { ui.post(() -> analysisBusy = false); }
+                finally { b.recycle(); }
             });
         }
     };

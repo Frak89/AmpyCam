@@ -65,7 +65,7 @@ public final class Analyzer {
                     int gy2 = (luma[i + w - 1] + 2 * luma[i + w] + luma[i + w + 1]) - (luma[i - w - 1] + 2 * luma[i - w] + luma[i - w + 1]);
                     int mag = Math.abs(gx2) + Math.abs(gy2);
                     sharp += Math.abs(gx) + Math.abs(gy);
-                    if (mag > thr * 4) v = peakColor;
+                    if (mag > thr * 4 && ((x + 2 * y) % 4 == 0) && ((x + y) % 3 != 1)) v = peakColor;
                 }
                 ov[i] = v;
             }

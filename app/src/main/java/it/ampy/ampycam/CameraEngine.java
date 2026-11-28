@@ -507,10 +507,12 @@ public class CameraEngine {
         if (info.faceDetect) b.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, c.faces ? CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE : CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF);
         b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, c.video && c.stab ? CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON : CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
         b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON);
-        if (still) {
-            b.set(CaptureRequest.EDGE_MODE, c.sharp ? CameraMetadata.EDGE_MODE_HIGH_QUALITY : CameraMetadata.EDGE_MODE_OFF);
-            b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY);
-        }
+        int edge = !c.sharp ? CameraMetadata.EDGE_MODE_OFF : still ? CameraMetadata.EDGE_MODE_HIGH_QUALITY : CameraMetadata.EDGE_MODE_FAST;
+        int nr = still ? CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY : CameraMetadata.NOISE_REDUCTION_MODE_FAST;
+        int[] edges = info.cc.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES);
+        int[] noises = info.cc.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES);
+        if (edges != null) for (int mode : edges) if (mode == edge) { b.set(CaptureRequest.EDGE_MODE, edge); break; }
+        if (noises != null) for (int mode : noises) if (mode == nr) { b.set(CaptureRequest.NOISE_REDUCTION_MODE, nr); break; }
     }
 
     private MeteringRectangle[] dontCare() {

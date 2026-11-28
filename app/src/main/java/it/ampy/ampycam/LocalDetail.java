@@ -1,0 +1,111 @@
+package it.ampy.ampycam;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.os.Build;
+import org.tensorflow.lite.Interpreter;
+import org.tensorflow.lite.nnapi.NnApiDelegate;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+/** Conservative local detail restoration: measured edges, bounded neural luminance residual, CPU fallback. */
+final class LocalDetail {
+    private static final int TILE=64, HALO=4, STEP=TILE-2*HALO;
+    private static float y(int c) { return ((c>>16&255)*.299f+(c>>8&255)*.587f+(c&255)*.114f); }
+    private static int clamp(float v) { return Math.max(0,Math.min(255,Math.round(v))); }
+    private static int shift(int c,float d) { return 0xff000000 | clamp((c>>16&255)+d)<<16 | clamp((c>>8&255)+d)<<8 | clamp((c&255)+d); }
+    static float guide(Bitmap b,float ax,float ay) {
+        int w=b.getWidth(),h=b.getHeight(),r=Math.max(2,Math.min(w,h)/6);
+        int cx=Math.round(ax*(w-1)),cy=Math.round(ay*(h-1));
+        int[] a=new int[w*h]; b.getPixels(a,0,w,0,0,w,h);
+        double sum=0; int n=0;
+        for(int j=Math.max(1,cy-r);j<Math.min(h-1,cy+r);j++)
+            for(int i=Math.max(1,cx-r);i<Math.min(w-1,cx+r);i++){
+                int k=j*w+i;
+                sum+=Math.hypot(y(a[k+1])-y(a[k-1]),y(a[k+w])-y(a[k-w])); n++;
+            }
+        return n==0?0:(float)Math.min(100, 100*(1-Math.exp(-sum/n/32)));
+    }
+    static Bitmap restore(Context c,Bitmap source,ImageSaver.Opts o) {
+        int w=source.getWidth(),h=source.getHeight();
+        int cw=Math.max(1,Math.round(w/o.extraZoom)),ch=Math.max(1,Math.round(h/o.extraZoom));
+        Bitmap crop=Bitmap.createBitmap(source,(w-cw)/2,(h-ch)/2,cw,ch);
+        if(crop!=source)source.recycle();
+        float s=Math.min(1f,768f/Math.max(cw,ch));
+        int ww=Math.max(1,Math.round(cw*s)),hh=Math.max(1,Math.round(ch*s));
+        // Never replace a high-resolution crop with a smaller neural working image.
+        Bitmap work=crop;
+        if(Math.max(cw,ch)<=768) {
+            float pre=Math.min(2f,768f/Math.max(cw,ch));
+            ww=Math.max(1,Math.round(cw*pre)); hh=Math.max(1,Math.round(ch*pre));
+            work=Bitmap.createScaledBitmap(crop,ww,hh,true);
+            if(work!=crop)crop.recycle();
+            Bitmap neural=neural(c,work,o);
+            if(neural!=work){work.recycle();work=neural;}
+        }
+        int tw=Math.max(1,Math.round(w*Math.min(1f,3072f/Math.max(w,h))));
+        int th=Math.max(1,Math.round(h*Math.min(1f,3072f/Math.max(w,h))));
+        tw=Math.max(tw,work.getWidth()); th=Math.max(th,work.getHeight());
+        Bitmap up=Bitmap.createScaledBitmap(work,tw,th,true);
+        if(up!=work)work.recycle();
+        Bitmap out=sharpen(up);
+        if(out!=up)up.recycle();
+        if("none".equals(o.detailBackend))o.detailBackend="CPU adaptive";
+        return out;
+    }
+    private static Bitmap sharpen(Bitmap b){
+        int w=b.getWidth(),h=b.getHeight();
+        int[] a=new int[w*h]; b.getPixels(a,0,w,0,0,w,h);
+        Bitmap out=b.isMutable()?b:b.copy(Bitmap.Config.ARGB_8888,true);
+        int[] row=new int[w];
+        for(int j=1;j<h-1;j++){
+            System.arraycopy(a,j*w,row,0,w);
+            for(int i=1;i<w-1;i++){
+                int k=j*w+i; float center=y(a[k]),avg=(y(a[k-1])+y(a[k+1])+y(a[k-w])+y(a[k+w]))*.25f;
+                float residual=center-avg, mag=Math.abs(residual);
+                float d=mag<3?-.20f*residual:Math.max(-10,Math.min(10,.35f*residual));
+                row[i]=shift(a[k],d);
+            }
+            out.setPixels(row,0,w,0,j,w,1);
+        }
+        return out;
+    }
+    private static ByteBuffer model(Context c)throws Exception {
+        try(InputStream in=c.getAssets().open("detail.tflite");ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+            byte[] bytes=out.toByteArray();ByteBuffer b=ByteBuffer.allocateDirect(bytes.length).order(ByteOrder.nativeOrder());b.put(bytes);b.rewind();return b;
+        }
+    }
+    private static Bitmap neural(Context c,Bitmap b,ImageSaver.Opts o) {
+        for(int attempt=0;attempt<2;attempt++){
+            NnApiDelegate d=null;
+            try {
+                Interpreter.Options opts=new Interpreter.Options().setNumThreads(3);
+                boolean use=attempt==0 && Build.VERSION.SDK_INT>=28;
+                if(use){d=new NnApiDelegate();opts.addDelegate(d);}
+                try(Interpreter net=new Interpreter(model(c),opts)){
+                    int w=b.getWidth(),h=b.getHeight();int[] src=new int[w*h],dst=new int[w*h];
+                    b.getPixels(src,0,w,0,0,w,h);
+                    float[][][][] in=new float[1][TILE][TILE][1],out=new float[1][TILE][TILE][1];
+                    for(int ty=0;ty<h;ty+=STEP)for(int tx=0;tx<w;tx+=STEP){
+                        for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
+                            int x=Math.max(0,Math.min(w-1,tx+i-HALO)),yy=Math.max(0,Math.min(h-1,ty+j-HALO));
+                            in[0][j][i][0]=y(src[yy*w+x])/255f;
+                        }
+                        net.run(in,out);
+                        for(int j=0;j<STEP&&ty+j<h;j++)for(int i=0;i<STEP&&tx+i<w;i++){
+                            int k=(ty+j)*w+tx+i;
+                            float delta=(out[0][j+HALO][i+HALO][0]-in[0][j+HALO][i+HALO][0])*255f;
+                            dst[k]=shift(src[k],Float.isFinite(delta)?Math.max(-12,Math.min(12,delta*.7f)):0);
+                        }
+                    }
+                    o.detailBackend=use?"NNAPI requested (device execution unverified)":"TFLite CPU";
+                    return Bitmap.createBitmap(dst,w,h,Bitmap.Config.ARGB_8888);
+                }
+            }catch(Exception|LinkageError ignored){}finally{if(d!=null)d.close();}
+        }
+        return b;
+    }
+}
