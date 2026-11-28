@@ -143,9 +143,25 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         android.graphics.Matrix m = new android.graphics.Matrix();
         m.setScale(extraZoom(), extraZoom(), tv.getWidth()/2f, tv.getHeight()/2f);
         tv.setTransform(m);
+        updateZoomMap();
+    }
+    private void updateZoomMap(){
+        if(hud==null||info==null||info.jpegMax==null)return;
+        int w=info.jpegMax.getWidth(),h=info.jpegMax.getHeight();
+        boolean video=st.mode==CamState.M_VIDEO;
+        if(video&&previewSize!=null){w=previewSize.getWidth();h=previewSize.getHeight();}
+        int nativeW=w,nativeH=h;
+        // Match the bounded JPEG decode size of the normal Fusion path.
+        boolean fusion=!video&&st.mode!=CamState.M_NIGHT&&st.drive==CamState.DR_SINGLE&&st.aeb==0&&(!wantRaw()||extraZoom()>1f)&&(st.flash==CamState.FL_OFF||st.flash==CamState.FL_TORCH||(flashBoost&&st.flash==CamState.FL_ON));
+        if(fusion){int sample=1;while(Math.max(w,h)/sample>3072)sample*=2;w=Math.max(1,w/sample);h=Math.max(1,h/sample);}
+        float a=CamState.ASPECT[st.aspect];
+        if(!video){if(w>=h){if(w/(float)h>a)w=Math.round(h*a);else h=Math.round(w/a);}else{if(h/(float)w>a)h=Math.round(w*a);else w=Math.round(h/a);}}
+        hud.zoomTotal=zoom;hud.zoomCamera=Math.min(zoom,info.maxZoom);hud.zoomExtra=extraZoom();hud.zoomSampleW=w;hud.zoomSampleH=h;hud.zoomNativeW=nativeW;hud.zoomNativeH=nativeH;
+        hud.zoomCropW=Math.max(1,Math.round(w/extraZoom()));hud.zoomCropH=Math.max(1,Math.round(h/extraZoom()));hud.zoomVideo=video;hud.invalidate();
     }
     private void updateSharpGuide(float score) {
         if (sharpGuide == null || info == null) return;
+        updateZoomMap();
         sharpGuide.setText(String.format(Locale.US, "%.1f×  |  Camera %.1f×  |  Crop %.1f×  |  Focus %d/100 · %s",
                 zoom, Math.min(zoom, info.maxZoom), extraZoom(), Math.round(score), guideBackend)+"\n"+fusionReport);
         sharpGuide.setTextColor(score >= 65 ? 0xff77efb4 : score >= 35 ? 0xffffce72 : 0xffe6e9f1);

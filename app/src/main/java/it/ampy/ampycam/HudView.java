@@ -39,6 +39,9 @@ public class HudView extends View {
     public float exposureSlider = Float.NaN;     // -1..1 Pixel-style slider next to the AF ring
     public String toast = ""; public long toastAt;
     public int mfAssist = 0;
+    public float zoomTotal=1f,zoomCamera=1f,zoomExtra=1f;
+    public int zoomSampleW,zoomSampleH,zoomNativeW,zoomNativeH,zoomCropW,zoomCropH;
+    public boolean zoomVideo;
     public float uiRot = 0;                      // texts turn with the phone
     public InfoBar strip;                        // drawn here, rotated, when the phone is sideways
 
@@ -341,12 +344,39 @@ public class HudView extends View {
             c.restore();
             anim = true;
         }
+        if(zoomTotal>1.01f&&zoomSampleW>0&&zoomSampleH>0)drawZoomMap(c);
         if (mfAssist > 1) {
             t.setTextSize(dp(12)); t.setTextAlign(Paint.Align.RIGHT); t.setColor(0xffffd16a);
             c.drawText("× " + mfAssist, view.right - dp(12), view.bottom - dp(12), t);
         }
         p.setStyle(Paint.Style.FILL);
         if (anim) postInvalidateOnAnimation();
+    }
+
+    private void drawZoomMap(Canvas c){
+        // Schematic of the camera output raster, not an independently captured wide-angle image.
+        RectF visible=full.isEmpty()?view:full;
+        float width=dp(126),height=dp(116),right=visible.right-dp(10),bottom=visible.bottom-dp(52);
+        if(!stripRest.isEmpty())bottom=Math.min(bottom,stripRest.top-dp(8));
+        if(bottom-height<visible.top+dp(12))return;
+        float left=right-width,top=bottom-height;
+        p.setStyle(Paint.Style.FILL);p.setColor(0xe008101b);c.drawRoundRect(left,top,right,bottom,dp(7),dp(7),p);
+        p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));p.setColor(0x8878dfc7);c.drawRoundRect(left,top,right,bottom,dp(7),dp(7),p);
+        t.setTextAlign(Paint.Align.CENTER);t.setTextSize(dp(10));t.setColor(0xffe6f4fa);
+        c.drawText(zoomVideo?"PREVIEW · STIMA":"CAMPIONE · STIMA",left+width/2,top+dp(13),t);
+        float aw=width-dp(16),ah=dp(47),ratio=zoomSampleW/(float)zoomSampleH;
+        float fw=Math.min(aw,ah*ratio),fh=fw/ratio,cy=top+dp(42),cx=left+width/2;
+        RectF frame=new RectF(cx-fw/2,cy-fh/2,cx+fw/2,cy+fh/2);
+        p.setStyle(Paint.Style.FILL);p.setColor(0xff243444);c.drawRect(frame,p);
+        p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(.7f));p.setColor(0xff8096aa);c.drawRect(frame,p);
+        float zw=fw*zoomCropW/zoomSampleW,zh=fh*zoomCropH/zoomSampleH;
+        p.setColor(0xff71f5ce);p.setStrokeWidth(dp(1));c.drawRect(cx-zw/2,cy-zh/2,cx+zw/2,cy+zh/2,p);
+        if(zw<dp(5)||zh<dp(5)){c.drawLine(cx-dp(4),cy,cx+dp(4),cy,p);c.drawLine(cx,cy-dp(4),cx,cy+dp(4),p);}
+        t.setTextSize(dp(10));t.setColor(0xffd0dbe7);c.drawText(zoomSampleW+" × "+zoomSampleH+" px",cx,top+dp(77),t);
+        t.setColor(0xff71f5ce);c.drawText(zoomCropW+" × "+zoomCropH+" px",cx,top+dp(92),t);
+        t.setTextSize(dp(9));t.setColor(0xffb6c4d2);
+        c.drawText(String.format(Locale.US,"CAM %.1f× | SW %.1f×",zoomCamera,zoomExtra),cx,top+dp(106),t);
+        p.setStyle(Paint.Style.FILL);
     }
 
     private void bracket(Canvas c, RectF r, float len) {

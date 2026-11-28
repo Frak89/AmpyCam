@@ -20,3 +20,5 @@ Flash Boost is disabled with RAW, AEB, HTP, night and non-single drive; standard
 
 ## Beta 5
 Sequential JPEG capture, two standard HAL-controlled flash shots with >=2.5 s spacing plus normal AE precapture, thermal checks and cooldown; long press flash to enable. No overdrive or custom pulse timing. Fusion JPEG baseline is published independently before AI/Vulkan; AI_FUSION_ is the optional enhanced version. SINGLE_ explicitly identifies a single usable frame. RAM JPEG cap 32 MiB and decode cap 3072 px (quality/memory tradeoff); errors visible in HUD. No physical device validation.
+
+Zoom HUD: bottom-right schematic shows estimated processed camera sample raster and pre-upscale software crop in pixels, and separates Camera2 zoom from software zoom. A crosshair marks sub-display-pixel crops. Camera2 may already perform digital processing; the map does not measure optical or independent sensor samples. Video labels preview estimate.
