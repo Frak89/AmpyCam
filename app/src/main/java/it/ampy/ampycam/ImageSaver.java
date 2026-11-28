@@ -50,10 +50,11 @@ public final class ImageSaver {
         public String style = "standard"; public float aspect = 4 / 3f; public int quality = 95;
         public boolean portrait; public RectF subject; public int blur = 60; public String model = "AmpyCam";
         public String lens = ""; public String dial = "P"; public boolean mirror;
-        public float extraZoom = 1f, requestedZoom = 1f; public boolean enhance, preCropped, drizzle, flashBurst; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none"; public int fused=1;
+        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none"; public int fused=1;
     }
 
     private ImageSaver() { }
+    static void progress(Opts o,int value){if(o.progress!=null)o.progress.accept(value);}
 
     public static String name(int n, String ext) { return String.format(Locale.US, "IMG_%04d.%s", n, ext); }
 
@@ -80,7 +81,7 @@ public final class ImageSaver {
         Result baseline=null; Bitmap bmp=null; File tmp=null,refFile=null;
         o.requestedFrames=batch.expected;o.receivedFrames=batch.received;
         try{
-            MultiFrame.Fused fused=MultiFrame.merge(batch.frames,o.extraZoom);
+            progress(o,25);MultiFrame.Fused fused=MultiFrame.merge(batch.frames,o.extraZoom,pct->progress(o,25+pct*35/100));
             o.fused=fused.count;o.preCropped=fused.superResolved;o.drizzle=fused.superResolved;o.sourceW=fused.sourceW;o.sourceH=fused.sourceH;o.coverage=fused.coverage;
             bmp=fused.bitmap;
             refFile=File.createTempFile("ref_",".jpg",c.getCacheDir());
@@ -92,6 +93,7 @@ public final class ImageSaver {
                 int w=bmp.getWidth(),h=bmp.getHeight(),cw=Math.max(1,Math.round(w/o.extraZoom)),ch=Math.max(1,Math.round(h/o.extraZoom));
                 Bitmap sub=Bitmap.createBitmap(bmp,(w-cw)/2,(h-ch)/2,cw,ch);if(sub!=bmp)bmp.recycle();bmp=sub;
             }
+            progress(o,63);
             // Persist an independently readable baseline before allocating neural/GPU working buffers.
             tmp=File.createTempFile("fusion_",".jpg",c.getCacheDir());
             try(FileOutputStream stream=new FileOutputStream(tmp)){if(!bmp.compress(Bitmap.CompressFormat.JPEG,95,stream))throw new java.io.IOException("Fusion encode");}
@@ -100,7 +102,7 @@ public final class ImageSaver {
             published.uri=insert(c,tmp,published.name,"image/jpeg",true);baseline=published;
             baseline.status=(o.fused>=2?"FUSION ":"SINGOLO ")+o.fused+"/"+o.receivedFrames+"/"+o.requestedFrames+" · SALVO";
             try{baseline.thumb=thumb(tmp.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
-            onSaved.accept(baseline);
+            onSaved.accept(baseline);progress(o,70);
             // Free large image buffers and re-use the already published crop.
             bmp.recycle();bmp=null;batch.frames.clear();
             byte[] prepared=readAll(new FileInputStream(tmp));
@@ -127,6 +129,7 @@ public final class ImageSaver {
             bmp=orient(bmp,orientation,o.mirror);
             if(Math.abs(Math.max(bmp.getWidth(),bmp.getHeight())/(float)Math.min(bmp.getWidth(),bmp.getHeight())-o.aspect)>.02f)bmp=crop(bmp,o.aspect);
             if(o.enhance||o.extraZoom>1.001f||o.fused>1)bmp=LocalDetail.restore(c,bmp,o);
+            progress(o,94);
             if(o.portrait)bmp=portrait(bmp,o.subject,o.blur);
             PictureStyle ps=PictureStyle.of(o.style);
             if(!ps.isIdentity())bmp=style(bmp,ps);
@@ -140,7 +143,7 @@ public final class ImageSaver {
             }catch(Exception ex){Log.w(TAG,"EXIF optional",ex);}
             Result r=new Result();boolean neural=o.detailBackend.contains("TFLite")||o.detailBackend.contains("NNAPI");
             r.name=(o.requestedFrames>1?((neural?"AI_":"ENH_")+(o.fused>=2?"FUSION_":"SINGLE_")):"")+name(fileNo,"JPG");
-            r.uri=insert(c,out,r.name,"image/jpeg",true);
+            progress(o,97);r.uri=insert(c,out,r.name,"image/jpeg",true);
             r.status=(o.requestedFrames>1?"FUSION "+o.fused+"/"+o.receivedFrames+"/"+o.requestedFrames+(o.drizzle?" · SR2×":o.fused>=2?" · DENOISE":" · NO FUSION"):"SALVATA")+" · "+o.detailBackend+(o.flashBurst?" · FLASH "+o.flashFired+"/"+o.flashReported:"");
             try{r.thumb=thumb(out.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
             return r;

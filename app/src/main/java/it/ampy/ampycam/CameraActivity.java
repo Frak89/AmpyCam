@@ -107,6 +107,20 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private boolean fusionBusy;
     private CameraEngine.Shot activeFusion;
     private Runnable fusionDeadline;
+    private android.widget.ProgressBar fusionBar;
+    private TextView fusionProgressText;
+    private final Handler fusionUi=new Handler(Looper.getMainLooper());
+    private ImageSaver.Result shownFusion;
+    private final Runnable fusionPoll=new Runnable(){public void run(){updateFusionProgress();fusionUi.postDelayed(this,250);}};
+    private void updateFusionProgress(){
+        if(fusionBar==null)return;
+        FusionService.Status status=FusionService.status;
+        if(status==null){fusionBar.setVisibility(View.GONE);fusionProgressText.setVisibility(View.GONE);return;}
+        fusionBar.setVisibility(View.VISIBLE);fusionProgressText.setVisibility(View.VISIBLE);
+        fusionBar.setProgress(status.percent);
+        fusionProgressText.setText("FUSION · "+status.percent+"% · "+status.stage);
+        if(status.result!=null&&status.result!=shownFusion&&status.result.uri!=null){shownFusion=status.result;delivered(status.result.uri,status.result.thumb,false);}
+    }
     private final Handler fusionTimer=new Handler(Looper.getMainLooper());
     private boolean flashBoost;
     private long lastBoostMs;
@@ -226,9 +240,11 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         if (perms()) maybeOpen();
         startAnalysis();
         loadLastMedia();
+        fusionUi.removeCallbacks(fusionPoll);fusionUi.post(fusionPoll);
     }
 
     @Override protected void onPause() {
+        fusionUi.removeCallbacks(fusionPoll);
         if (eng.isRecording()) toggleVideo();
         st.save(pr);
         orient.disable();
@@ -241,6 +257,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     }
 
     @Override protected void onDestroy() {
+        fusionUi.removeCallbacks(fusionPoll);
         eng.shutdown(); saver.shutdown(); analyzer.execute(neuralGuide::close); analyzer.shutdown();
         if (sound != null) sound.release();
         super.onDestroy();
@@ -330,7 +347,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(8), dp(6), dp(8), dp(6));
-        flashChip = chip("", v -> { st.flash = (st.flash + 1) % 4; if (info != null && !info.flash && st.flash != 0) { st.flash = 0; hud.showToast("NESSUN FLASH SU QUESTA FOTOCAMERA"); } push(); refresh(); });
+        flashChip = chip("", v -> { new android.app.AlertDialog.Builder(this).setTitle("FLASH").setItems(new String[]{"OFF","AUTO","ON","TORCIA","BURST · 2 SCATTI"},(dlg,k)->{flashBoost=k==4;st.flash=flashBoost?CamState.FL_ON:k;if(info!=null&&!info.flash&&st.flash!=0){st.flash=0;flashBoost=false;hud.showToast("NESSUN FLASH SU QUESTA FOTOCAMERA");}push();refresh();}).show(); });
         flashChip.setOnLongClickListener(v->{flashBoost=!flashBoost;if(flashBoost)st.flash=CamState.FL_ON;push();refresh();hud.showToast(flashBoost?"FLASH BURST · 2 SCATTI STANDARD":"FLASH BURST OFF");return true;});
         driveChip = chip("", v -> pick("DRIVE / AUTOSCATTO", CamState.DRIVE_NAMES, st.drive, i -> { st.drive = i; refresh(); }));
         aspectChip = chip("", v -> { if (st.mode == CamState.M_VIDEO) return; st.aspect = (st.aspect + 1) % 4; reconfigure(); });
@@ -393,6 +410,10 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         sharpGuide.setTextColor(0xffe6e9f1); sharpGuide.setBackgroundColor(0xb0070b13);
         sharpGuide.setPadding(dp(4),dp(3),dp(4),dp(3));
         bottom.addView(sharpGuide,new LinearLayout.LayoutParams(-1,-2));
+        fusionProgressText=new TextView(this);fusionProgressText.setTextSize(11);fusionProgressText.setTextColor(0xff77efb4);fusionProgressText.setGravity(Gravity.CENTER);fusionProgressText.setVisibility(View.GONE);
+        bottom.addView(fusionProgressText,new LinearLayout.LayoutParams(-1,-2));
+        fusionBar=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);fusionBar.setMax(100);fusionBar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff77efb4));fusionBar.setVisibility(View.GONE);
+        bottom.addView(fusionBar,new LinearLayout.LayoutParams(-1,dp(5)));
 
         carousel = new Widgets.Carousel(this, th, CamState.MODE_NAMES);
         carousel.setSelected(st.mode);
@@ -1151,7 +1172,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
 
     private void takePicture(boolean withFx) {
         if (info == null) return;
-        if (fusionBusy) { hud.showToast("FUSION IN CORSO"); return; }
+        if (fusionBusy||FusionService.isBusy()) { hud.showToast("FUSION IN CORSO · BACKGROUND"); return; }
         CameraEngine.Shot shot = new CameraEngine.Shot();
         shot.orientation = jpegOrientation();
         shot.jpegQ = st.jpegQ;
@@ -1206,6 +1227,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             for(int i=1;i<n;i++)shot.frames.add(exp.clone());
             shot.meta.put("fusion",new MultiFrame.Batch(n));
             fusionBusy=true; activeFusion=shot; fusionReport=(shot.flashBurst?"FLASH BURST ":"FUSION ")+"0/"+n;
+            FusionService.begin(this,shot.id,n);updateFusionProgress();
             hud.showToast("FUSION · "+n+" SCATTI");
             fusionDeadline=()->{if(!saver.isShutdown()&&activeFusion==shot){eng.cancelSequence(shot);saver.execute(()->finishFusion(shot));}};
             fusionTimer.postDelayed(fusionDeadline,45000);
@@ -1345,15 +1367,16 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         if(batch==null || batch.finished)return;
         batch.finished=true;
         try {
-            if(batch.original==null)throw new java.io.IOException("Nessun JPEG ricevuto");
+            if(batch.original==null||batch.frames.isEmpty())throw new java.io.IOException("Nessun JPEG ricevuto");
             ImageSaver.Opts o=(ImageSaver.Opts)shot.meta.get("opts");
             o.flashBurst=shot.flashBurst;o.flashFired=shot.flashFired;o.flashReported=shot.flashReported;
-            ImageSaver.Result r=ImageSaver.saveFusion(this,batch,o,fileNoFor(shot,0),saved->ui.post(()->{fusionReport=saved.status;delivered(saved.uri,saved.thumb,false);hud.showToast(saved.status);}));
-            ui.post(()->{fusionReport=r.status;delivered(r.uri,r.thumb,false);hud.showToast(r.status);});
-        } catch(Exception|OutOfMemoryError ex) {
-            android.util.Log.e("AmpyCam2","Fusion",ex);
-            ui.post(()->{fusionReport="FUSION FALLITA · "+ex.getClass().getSimpleName();hud.showToast(fusionReport);});
-        } finally { batch.frames.clear(); ui.post(()->{if(activeFusion==shot){if(fusionDeadline!=null)fusionTimer.removeCallbacks(fusionDeadline);fusionDeadline=null;activeFusion=null;fusionBusy=false;}}); }
+            FusionService.submit(getApplicationContext(),shot.id,batch,o,fileNoFor(shot,0));
+        }catch(Exception|OutOfMemoryError ex){
+            android.util.Log.e("AmpyCam2","Fusion handoff",ex);
+            batch.frames.clear();FusionService.fail(getApplicationContext(),shot.id,"ACQUISIZIONE FALLITA · "+ex.getClass().getSimpleName(),batch.original);
+        }finally{
+            ui.post(()->{if(activeFusion==shot){if(fusionDeadline!=null)fusionTimer.removeCallbacks(fusionDeadline);fusionDeadline=null;activeFusion=null;fusionBusy=false;fusionReport="FUSION · BACKGROUND";}});
+        }
     }
 
     @Override public void onJpeg(CameraEngine.Shot shot, int index, byte[] jpeg) {
@@ -1367,7 +1390,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                         ui.post(()->{delivered(batch.original.uri,batch.original.thumb,false);hud.showToast("ORIGINALE SALVO · FUSION");});
                     }
                     batch.add(jpeg);
-                    int received=++batch.received;ui.post(()->fusionReport="FUSION "+received+"/"+batch.expected+" · RAM");
+                    int received=++batch.received;FusionService.captureProgress(getApplicationContext(),shot.id,received,batch.expected);ui.post(()->fusionReport="FUSION "+received+"/"+batch.expected+" · RAM");
                     if(received>=batch.expected)finishFusion(shot);
                 }catch(Exception|OutOfMemoryError ex){android.util.Log.e("AmpyCam2","Burst",ex);eng.cancelSequence(shot);finishFusion(shot);}
             });

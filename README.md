@@ -25,3 +25,6 @@ Zoom HUD: bottom-right schematic shows estimated processed camera sample raster 
 
 ## Beta 6 audit
 Match JPEGs to completed Camera2 metadata by timestamp (not FIFO), freeze capture controls, clear session maps on reconfigure, cancel outstanding sequence when switching camera or timing out; count only confirmed FIRED state. Do not report a MediaStore URI until insert succeeds. Distinguish AI_ from ENH_ when neural inference is skipped/unavailable. Prefer zero registration displacement on tied cost. Device runtime tests still required.
+
+## Beta 7
+User-started Fusion media-processing foreground service, RAM-only handoff to independent executor, bounded wake lock, real stage/frame/tile progress in viewfinder and Android notification. Leaving camera stops acquisition but processes already received frames. Force-stop/process death does not preserve RAM jobs. Tap flash icon for explicit BURST selection; long press retained. Android notification permission may be needed to see the progress notification.

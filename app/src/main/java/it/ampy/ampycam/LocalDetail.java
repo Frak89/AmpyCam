@@ -50,7 +50,7 @@ final class LocalDetail {
         int tw=Math.max(1,Math.round(w*targetScale));
         int th=Math.max(1,Math.round(h*targetScale));
         tw=Math.max(tw,work.getWidth()); th=Math.max(th,work.getHeight());
-        Bitmap up=VulkanDetail.resize(c,work,tw,th);
+        ImageSaver.progress(o,88);Bitmap up=VulkanDetail.resize(c,work,tw,th);
         if(up!=null){
             if(up!=work)work.recycle();
             o.detailBackend=("none".equals(o.detailBackend)?"":o.detailBackend+" + ")+"Vulkan";
@@ -143,12 +143,13 @@ final class LocalDetail {
                     int w=b.getWidth(),h=b.getHeight();int[] src=new int[w*h],dst=new int[w*h];
                     b.getPixels(src,0,w,0,0,w,h);
                     float[][][][] in=new float[1][TILE][TILE][1],out=new float[1][TILE][TILE][1];
+                    int completed=0,total=((w+STEP-1)/STEP)*((h+STEP-1)/STEP);
                     for(int ty=0;ty<h;ty+=STEP)for(int tx=0;tx<w;tx+=STEP){
                         for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
                             int x=Math.max(0,Math.min(w-1,tx+i-HALO)),yy=Math.max(0,Math.min(h-1,ty+j-HALO));
                             in[0][j][i][0]=y(src[yy*w+x])/255f;
                         }
-                        net.run(in,out);
+                        net.run(in,out);ImageSaver.progress(o,71+16*(++completed)/total);
                         for(int j=0;j<STEP&&ty+j<h;j++)for(int i=0;i<STEP&&tx+i<w;i++){
                             int k=(ty+j)*w+tx+i;
                             float delta=(out[0][j+HALO][i+HALO][0]-in[0][j+HALO][i+HALO][0])*255f;

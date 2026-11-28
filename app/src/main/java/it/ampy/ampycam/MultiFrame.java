@@ -99,10 +99,10 @@ final class MultiFrame {
             coverage=covered/(float)out.length;return Bitmap.createBitmap(out,ow,oh,Bitmap.Config.ARGB_8888);
         }
     }
-    static Fused merge(List<byte[]> frames,float zoom){
+    static Fused merge(List<byte[]> frames,float zoom,java.util.function.IntConsumer progress){
         if(frames.isEmpty())throw new IllegalArgumentException("No frames");
         List<Grid> grids=new ArrayList<>();int best=0;
-        for(byte[] jpeg:frames){Bitmap b=decode(jpeg);try{Grid g=grid(b,zoom);grids.add(g);if(g.sharp>grids.get(best).sharp)best=grids.size()-1;}finally{b.recycle();}}
+        for(byte[] jpeg:frames){Bitmap b=decode(jpeg);try{Grid g=grid(b,zoom);grids.add(g);if(g.sharp>grids.get(best).sharp)best=grids.size()-1;}finally{b.recycle();}progress.accept(25*grids.size()/frames.size());}
         Bitmap ref=decode(frames.get(best));int w=ref.getWidth(),h=ref.getHeight();
         int[] pixels=new int[w*h];ref.getPixels(pixels,0,w,0,0,w,h);ref.recycle();
         // Fuse in the final zoom crop plus a registration margin; retain full frame outside it.
@@ -116,7 +116,7 @@ final class MultiFrame {
         Grid a=grids.get(best);int accepted=1;
         float span=Math.min(1f,Math.max(.18f,2.4f/Math.max(1f,zoom)));
         for(int k=0;k<frames.size();k++){
-            if(k==best)continue;Grid g=grids.get(k);
+            progress.accept(25+65*k/frames.size());if(k==best)continue;Grid g=grids.get(k);
             if(g.w!=a.w||g.h!=a.h||g.sharp<a.sharp*.55)continue;
             double min=Double.MAX_VALUE;int dx=0,dy=0;
             for(int y=-9;y<=9;y++)for(int x=-9;x<=9;x++){double c=cost(a,g,x,y);if(c<min-1e-8||(Math.abs(c-min)<=1e-8&&x*x+y*y<dx*dx+dy*dy)){min=c;dx=x;dy=y;}}
@@ -144,9 +144,9 @@ final class MultiFrame {
                 if(used>0){accepted++;if(sr!=null&&used>=Math.max(4,rw*rh/4))sr.add(src,sx,sy);}
             }finally{b.recycle();}
         }
-        Fused out=new Fused();out.reference=frames.get(best);out.count=accepted;out.sourceW=cw;out.sourceH=ch;
+        progress.accept(94);Fused out=new Fused();out.reference=frames.get(best);out.count=accepted;out.sourceW=cw;out.sourceH=ch;
         if(sr!=null&&accepted>=2&&sr.diverse){out.bitmap=sr.finish(merged);out.superResolved=true;out.coverage=sr.coverage;}
         else out.bitmap=Bitmap.createBitmap(merged,w,h,Bitmap.Config.ARGB_8888);
-        return out;
+        progress.accept(100);return out;
     }
 }
