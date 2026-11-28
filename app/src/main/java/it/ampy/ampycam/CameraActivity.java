@@ -101,6 +101,26 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private float zoom = 1f;
     private TextView sharpGuide;
     private float guideScore = 0;
+    private final LocalDetail.LiveGuide neuralGuide = new LocalDetail.LiveGuide();
+    private String guideBackend = "CPU";
+    private android.graphics.RuntimeShader liveShader;
+    private boolean shaderDisabled;
+    private void updateLiveDetail(float gain) {
+        if (Build.VERSION.SDK_INT < 33 || shaderDisabled || tv == null) return;
+        try {
+            if (liveShader == null) {
+                liveShader = new android.graphics.RuntimeShader(
+                    "uniform shader input; uniform float gain; half4 main(float2 p) { " +
+                    "half4 c=input.eval(p); half3 a=(input.eval(p+float2(1,0)).rgb+" +
+                    "input.eval(p-float2(1,0)).rgb+input.eval(p+float2(0,1)).rgb+" +
+                    "input.eval(p-float2(0,1)).rgb)*0.25; " +
+                    "half3 d=clamp((c.rgb-a)*half(gain),half3(-0.035),half3(0.035)); " +
+                    "return half4(clamp(c.rgb+d,half3(0),half3(c.a)),c.a); }");
+            }
+            liveShader.setFloatUniform("gain",gain);
+            tv.setRenderEffect(android.graphics.RenderEffect.createRuntimeShaderEffect(liveShader,"input"));
+        } catch (RuntimeException e) { shaderDisabled=true; tv.setRenderEffect(null); }
+    }
     private float videoExtra = 1f;
     private boolean videoExporting;
     private float extraZoom() { return info == null ? 1f : Math.max(1f, zoom / Math.max(1f, info.maxZoom)); }
@@ -112,8 +132,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     }
     private void updateSharpGuide(float score) {
         if (sharpGuide == null || info == null) return;
-        sharpGuide.setText(String.format(Locale.US, "%.1f×  |  Camera %.1f×  |  Crop %.1f×  |  Focus %d/100",
-                zoom, Math.min(zoom, info.maxZoom), extraZoom(), Math.round(score)));
+        sharpGuide.setText(String.format(Locale.US, "%.1f×  |  Camera %.1f×  |  Crop %.1f×  |  Focus %d/100 · %s",
+                zoom, Math.min(zoom, info.maxZoom), extraZoom(), Math.round(score), guideBackend));
         sharpGuide.setTextColor(score >= 65 ? 0xff77efb4 : score >= 35 ? 0xffffce72 : 0xffe6e9f1);
     }
     private Uri lastUri; private boolean lastIsVideo;
@@ -189,7 +209,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     }
 
     @Override protected void onDestroy() {
-        eng.shutdown(); saver.shutdown(); analyzer.shutdown();
+        eng.shutdown(); saver.shutdown(); analyzer.execute(neuralGuide::close); analyzer.shutdown();
         if (sound != null) sound.release();
         super.onDestroy();
     }
@@ -1412,7 +1432,13 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                 try {
                     Analyzer.Out o = an.run(b, met, ax, ay, zebra, zl, peaking, peakColor, pl);
                     float score = LocalDetail.guide(b, ax, ay);
-                    ui.post(() -> { analysisBusy = false; guideScore = score; updateSharpGuide(score); onAnalysis(o); });
+                    float strength = neuralGuide.evaluate(getApplicationContext(), b, ax, ay);
+                    String backend = neuralGuide.backend;
+                    ui.post(() -> {
+                        analysisBusy = false; guideScore = score; guideBackend = backend;
+                        updateSharpGuide(score); onAnalysis(o);
+                        updateLiveDetail(zoom >= 2f ? strength : 0f);
+                    });
                 } catch (RuntimeException ex) { ui.post(() -> analysisBusy = false); }
                 finally { b.recycle(); }
             });

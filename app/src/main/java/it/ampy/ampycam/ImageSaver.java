@@ -342,7 +342,7 @@ public final class ImageSaver {
             v.put(MediaStore.MediaColumns.IS_PENDING, 1);
             coll = image ? MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) : MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
         } else {
-            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "AmpyCam");
+            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "AmpyCam2");
             dir.mkdirs();
             v.put(MediaStore.MediaColumns.DATA, new File(dir, name).getAbsolutePath());
             coll = image ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
@@ -369,7 +369,7 @@ public final class ImageSaver {
             v.put(MediaStore.MediaColumns.IS_PENDING, 1);
             coll = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
         } else {
-            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "AmpyCam");
+            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "AmpyCam2");
             dir.mkdirs();
             v.put(MediaStore.MediaColumns.DATA, new File(dir, name).getAbsolutePath());
             coll = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;

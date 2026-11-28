@@ -9,6 +9,9 @@ on:
       - 'settings.gradle'
       - 'gradle.properties'
       - '.github/workflows/android-apk.yml'
+concurrency:
+  group: ampycam2-beta
+  cancel-in-progress: true
 jobs:
   android:
     runs-on: ubuntu-latest

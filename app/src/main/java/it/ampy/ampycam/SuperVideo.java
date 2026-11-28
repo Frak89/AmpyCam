@@ -7,6 +7,8 @@ import androidx.media3.common.Effect;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.effect.MatrixTransformation;
+import androidx.media3.effect.SeparableConvolution;
+import androidx.media3.effect.ConvolutionFunction1D;
 import androidx.media3.transformer.Composition;
 import androidx.media3.transformer.EditedMediaItem;
 import androidx.media3.transformer.Effects;
@@ -15,6 +17,7 @@ import androidx.media3.transformer.ExportResult;
 import androidx.media3.transformer.Transformer;
 import java.io.File;
 import java.util.Collections;
+import java.util.Arrays;
 
 /** GPU center crop, encoded after recording; original and its audio are preserved. */
 @UnstableApi final class SuperVideo {
@@ -25,7 +28,17 @@ import java.util.Collections;
         try {
             MatrixTransformation zoom=timeUs->{Matrix m=new Matrix();m.setScale(factor,factor);return m;};
             EditedMediaItem item=new EditedMediaItem.Builder(MediaItem.fromUri(original))
-                .setEffects(new Effects(Collections.emptyList(),Collections.<Effect>singletonList(zoom))).build();
+                .setEffects(new Effects(Collections.emptyList(),Arrays.<Effect>asList(zoom, new SeparableConvolution(){
+                    private final ConvolutionFunction1D kernel=new ConvolutionFunction1D(){
+                        @Override public float domainStart(){return -1f;}
+                        @Override public float domainEnd(){return 1f;}
+                        @Override public float value(float position){
+                            float x=Math.abs(position);
+                            return x>1f?0f:1.16f*(1f-x)-.08f*x;
+                        }
+                    };
+                    @Override public ConvolutionFunction1D getConvolution(long timeUs){return kernel;}
+                }))).build();
             Transformer t=new Transformer.Builder(c).addListener(new Transformer.Listener(){
                 @Override public void onCompleted(Composition comp,ExportResult result){
                     new Thread(()->{

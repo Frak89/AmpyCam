@@ -78,6 +78,49 @@ final class LocalDetail {
             byte[] bytes=out.toByteArray();ByteBuffer b=ByteBuffer.allocateDirect(bytes.length).order(ByteOrder.nativeOrder());b.put(bytes);b.rewind();return b;
         }
     }
+    /** Single-threaded persistent neural guide. The camera ISP and UI GPU continue independently. */
+    static final class LiveGuide {
+        private Interpreter net;
+        private NnApiDelegate delegate;
+        private boolean tried, cpuOnly;
+        private float gain=.20f;
+        String backend="CPU";
+        private final float[][][][] in=new float[1][TILE][TILE][1],out=new float[1][TILE][TILE][1];
+        private void init(Context c,boolean useNn)throws Exception {
+            Interpreter.Options opts=new Interpreter.Options().setNumThreads(2);
+            if(useNn){delegate=new NnApiDelegate();opts.addDelegate(delegate);}
+            net=new Interpreter(model(c),opts);
+            backend=useNn?"NNAPI*":"AI CPU";
+        }
+        float evaluate(Context c,Bitmap bitmap,float ax,float ay){
+            if(!tried){
+                tried=true;
+                try{init(c,Build.VERSION.SDK_INT>=28);}
+                catch(Exception|LinkageError e){close();cpuOnly=true;try{init(c,false);}catch(Exception|LinkageError ignored){close();}}
+            }
+            if(net==null)return gain;
+            int w=bitmap.getWidth(),h=bitmap.getHeight();
+            int left=Math.round(ax*(w-1))-TILE/2,top=Math.round(ay*(h-1))-TILE/2;
+            for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++)
+                in[0][j][i][0]=y(bitmap.getPixel(Math.max(0,Math.min(w-1,left+i)),Math.max(0,Math.min(h-1,top+j))))/255f;
+            try {
+                net.run(in,out);
+                double sum=0;
+                for(int j=4;j<TILE-4;j++)for(int i=4;i<TILE-4;i++){
+                    float d=out[0][j][i][0]-in[0][j][i][0];
+                    if(Float.isFinite(d))sum+=Math.abs(d);
+                }
+                float measured=(float)(sum/(STEP*STEP));
+                float desired=Math.max(.10f,Math.min(.46f,.15f+measured*9f));
+                gain=.8f*gain+.2f*desired;
+            }catch(RuntimeException e){
+                close();
+                if(!cpuOnly){cpuOnly=true;try{init(c,false);}catch(Exception|LinkageError ignored){close();}}
+            }
+            return gain;
+        }
+        void close(){if(net!=null){net.close();net=null;}if(delegate!=null){delegate.close();delegate=null;}backend="CPU";}
+    }
     private static Bitmap neural(Context c,Bitmap b,ImageSaver.Opts o) {
         for(int attempt=0;attempt<2;attempt++){
             NnApiDelegate d=null;
