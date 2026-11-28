@@ -82,7 +82,7 @@ public final class ImageSaver {
         o.requestedFrames=batch.expected;o.receivedFrames=batch.received;
         try{
             progress(o,25);MultiFrame.Fused fused=MultiFrame.merge(batch.frames,o.extraZoom,pct->progress(o,25+pct*35/100));
-            o.fused=fused.count;o.preCropped=fused.superResolved;o.drizzle=fused.superResolved;o.sourceW=fused.sourceW;o.sourceH=fused.sourceH;o.coverage=fused.coverage;
+            o.fused=fused.count;o.preCropped=fused.preCropped;o.drizzle=fused.superResolved;o.sourceW=fused.sourceW;o.sourceH=fused.sourceH;o.coverage=fused.coverage;
             bmp=fused.bitmap;
             refFile=File.createTempFile("ref_",".jpg",c.getCacheDir());
             try(FileOutputStream s=new FileOutputStream(refFile)){s.write(fused.reference);}

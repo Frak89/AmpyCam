@@ -13,11 +13,24 @@ final class MultiFrame {
         Batch(int n){expected=n;}
         void add(byte[] jpeg){if(jpeg!=null&&jpeg.length>0&&(frames.isEmpty()||bytes+jpeg.length<=32L*1024*1024)){frames.add(jpeg);bytes+=jpeg.length;}}
     }
-    static final class Fused { Bitmap bitmap; byte[] reference; int count; boolean superResolved; float coverage; int sourceW,sourceH; }
-    static Bitmap decode(byte[] jpeg){
+    static final class Fused { Bitmap bitmap; byte[] reference; int count; boolean superResolved,preCropped; float coverage; int sourceW,sourceH; }
+    static Bitmap decode(byte[] jpeg){return decode(jpeg,1f);}
+    static Bitmap decode(byte[] jpeg,float zoom){
         BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;
         BitmapFactory.decodeByteArray(jpeg,0,jpeg.length,b);
-        int sample=1;while(Math.max(b.outWidth,b.outHeight)/sample>3072)sample*=2;
+        int sample=1;while(Math.max(b.outWidth,b.outHeight)/sample>4096)sample*=2;
+        if(zoom>=2f&&b.outWidth>0&&b.outHeight>0){
+            android.graphics.BitmapRegionDecoder decoder=null;
+            try{
+                float fraction=Math.min(1f,Math.max(.24f,2.4f/zoom));
+                int cw=Math.max(2,Math.round(b.outWidth*fraction)),ch=Math.max(2,Math.round(b.outHeight*fraction));
+                int x=(b.outWidth-cw)/2,y=(b.outHeight-ch)/2;
+                decoder=android.graphics.BitmapRegionDecoder.newInstance(jpeg,0,jpeg.length,false);
+                BitmapFactory.Options opt=new BitmapFactory.Options();opt.inPreferredConfig=Bitmap.Config.ARGB_8888;
+                Bitmap out=decoder.decodeRegion(new android.graphics.Rect(x,y,x+cw,y+ch),opt);
+                if(out==null)throw new IllegalArgumentException("Region JPEG decode failed");return out;
+            }catch(java.io.IOException e){throw new IllegalArgumentException("Region JPEG decode failed",e);}finally{if(decoder!=null)decoder.recycle();}
+        }
         b.inJustDecodeBounds=false;b.inSampleSize=sample;b.inPreferredConfig=Bitmap.Config.ARGB_8888;
         Bitmap out=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length,b);
         if(out==null)throw new IllegalArgumentException("Invalid JPEG");return out;
@@ -58,6 +71,33 @@ final class MultiFrame {
     private static int bilinear(int[] a,int w,double x,double y){
         int ix=(int)x,iy=(int)y,k=iy*w+ix;float fx=(float)(x-ix),fy=(float)(y-iy);
         return blend(blend(a[k],a[k+1],fx),blend(a[k+w],a[k+w+1],fx),fy);
+    }
+    // Native-pixel gradient matching after the coarse registration. Bounded sampled
+    // search (integer then quarter-pixel), robust against mild exposure differences.
+    private static double fineCost(int[] a,int[] b,int w,int h,double dx,double dy){
+        int margin=(int)Math.ceil(Math.max(Math.abs(dx),Math.abs(dy)))+3;
+        int x0=Math.max(margin,w/5),x1=Math.min(w-margin,w-w/5);
+        int y0=Math.max(margin,h/5),y1=Math.min(h-margin,h-h/5);
+        int step=Math.max(2,Math.min(w,h)/100);double err=0;int n=0;
+        for(int y=y0;y<y1;y+=step)for(int x=x0;x<x1;x+=step){
+            int k=y*w+x;double xx=x+dx,yy=y+dy;
+            double ax=MultiFrame.y(a[k+1])-MultiFrame.y(a[k-1]),ay=MultiFrame.y(a[k+w])-MultiFrame.y(a[k-w]);
+            double bx=MultiFrame.y(bilinear(b,w,xx+1,yy))-MultiFrame.y(bilinear(b,w,xx-1,yy));
+            double by=MultiFrame.y(bilinear(b,w,xx,yy+1))-MultiFrame.y(bilinear(b,w,xx,yy-1));
+            err+=Math.min(40,Math.abs(ax-bx)+Math.abs(ay-by));n++;
+        }
+        return n==0?Double.POSITIVE_INFINITY:err/n;
+    }
+    private static double[] refine(int[] a,int[] b,int w,int h,double x,double y){
+        double bx=x,by=y,best=fineCost(a,b,w,h,x,y);
+        for(double step:new double[]{2,1,.5,.25}){
+            double cx=bx,cy=by;
+            for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++){
+                double xx=cx+i*step,yy=cy+j*step,c=fineCost(a,b,w,h,xx,yy);
+                if(c<best-1e-6){best=c;bx=xx;by=yy;}
+            }
+        }
+        return new double[]{bx,by};
     }
     // Deposit actual displaced sensor samples onto a 2x lattice; interpolate holes
     // from the robust native-resolution stack, rather than inventing measurements.
@@ -101,9 +141,12 @@ final class MultiFrame {
     }
     static Fused merge(List<byte[]> frames,float zoom,java.util.function.IntConsumer progress){
         if(frames.isEmpty())throw new IllegalArgumentException("No frames");
+        final float originalZoom=zoom;
+        final float fraction=zoom>=2f?Math.min(1f,Math.max(.24f,2.4f/zoom)):1f;
+        zoom=Math.max(1f,zoom*fraction);
         List<Grid> grids=new ArrayList<>();int best=0;
-        for(byte[] jpeg:frames){Bitmap b=decode(jpeg);try{Grid g=grid(b,zoom);grids.add(g);if(g.sharp>grids.get(best).sharp)best=grids.size()-1;}finally{b.recycle();}progress.accept(25*grids.size()/frames.size());}
-        Bitmap ref=decode(frames.get(best));int w=ref.getWidth(),h=ref.getHeight();
+        for(byte[] jpeg:frames){Bitmap b=decode(jpeg,originalZoom);try{Grid g=grid(b,zoom);grids.add(g);if(g.sharp>grids.get(best).sharp)best=grids.size()-1;}finally{b.recycle();}progress.accept(25*grids.size()/frames.size());}
+        Bitmap ref=decode(frames.get(best),originalZoom);int w=ref.getWidth(),h=ref.getHeight();
         int[] pixels=new int[w*h];ref.getPixels(pixels,0,w,0,0,w,h);ref.recycle();
         // Fuse in the final zoom crop plus a registration margin; retain full frame outside it.
         int rw=Math.min(w,Math.max(64,(int)Math.ceil(w/Math.max(1f,zoom)*1.25f)));
@@ -112,7 +155,7 @@ final class MultiFrame {
         int left=(w-rw)/2,top=(h-rh)/2;
         int[] merged=pixels.clone(); byte[] weights=new byte[rw*rh]; java.util.Arrays.fill(weights,(byte)1);
         int cw=Math.max(1,Math.round(w/Math.max(1f,zoom))),ch=Math.max(1,Math.round(h/Math.max(1f,zoom)));
-        Drizzle sr=zoom>=2f&&Math.max(cw,ch)<=768&&Math.min(cw,ch)>=4?new Drizzle(pixels,w,h,cw,ch):null;
+        Drizzle sr=originalZoom>=2f&&Math.max(cw,ch)<=768&&Math.min(cw,ch)>=4?new Drizzle(pixels,w,h,cw,ch):null;
         Grid a=grids.get(best);int accepted=1;
         float span=Math.min(1f,Math.max(.18f,2.4f/Math.max(1f,zoom)));
         for(int k=0;k<frames.size();k++){
@@ -124,13 +167,14 @@ final class MultiFrame {
             double xm=cost(a,g,dx-1,dy),xp=cost(a,g,dx+1,dy),ym=cost(a,g,dx,dy-1),yp=cost(a,g,dx,dy+1);
             double subx=offset(xm,min,xp),suby=offset(ym,min,yp);
             double sx=(dx+subx)*w*span/a.w,sy=(dy+suby)*h*span/a.h;
-            Bitmap b=decode(frames.get(k));try{
+            Bitmap b=decode(frames.get(k),originalZoom);try{
                 if(b.getWidth()!=w||b.getHeight()!=h)continue;
                 int[] src=new int[w*h];b.getPixels(src,0,w,0,0,w,h);int used=0;
+                double[] refined=refine(pixels,src,w,h,sx,sy);sx=refined[0];sy=refined[1];
                 int tested=0,consistent=0;
                 int step=Math.max(1,Math.min(rw,rh)/64);
                 for(int j=0;j<rh;j+=step)for(int i=0;i<rw;i+=step){double x=i+left+sx,y=j+top+sy;if(x<0||x>=w-1||y<0||y>=h-1)continue;tested++;if(Math.abs(y(bilinear(src,w,x,y))-y(pixels[(j+top)*w+i+left]))<=24)consistent++;}
-                if(tested==0||consistent*4<tested)continue;
+                if(tested==0||consistent*2<tested)continue;
                 for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){
                     double x=i+left+sx,y=j+top+sy;
                     if(x<0||x>=w-1||y<0||y>=h-1)continue;
@@ -138,6 +182,8 @@ final class MultiFrame {
                     float diff=Math.abs(y(c)-y(refc));if(diff>24)continue;
                     int count=weights[q]&255;
                     float weight=1f/(1f+diff/8f);
+                    // Preserve reference edge detail rather than averaging misregistered contours.
+                    if(i+left>0&&i+left<w-1&&j+top>0&&j+top<h-1){float edge=Math.abs(y(pixels[at+1])-y(pixels[at-1]))+Math.abs(y(pixels[at+w])-y(pixels[at-w]));weight/=1f+edge/35f;}
                     merged[at]=blend(merged[at],c,weight/(count+weight));
                     weights[q]=(byte)(count+1);used++;
                 }
@@ -146,7 +192,8 @@ final class MultiFrame {
         }
         progress.accept(94);Fused out=new Fused();out.reference=frames.get(best);out.count=accepted;out.sourceW=cw;out.sourceH=ch;
         if(sr!=null&&accepted>=2&&sr.diverse){out.bitmap=sr.finish(merged);out.superResolved=true;out.coverage=sr.coverage;}
-        else out.bitmap=Bitmap.createBitmap(merged,w,h,Bitmap.Config.ARGB_8888);
+        else out.bitmap=Bitmap.createBitmap(merged,(h-ch)/2*w+(w-cw)/2,w,cw,ch,Bitmap.Config.ARGB_8888);
+        out.preCropped=true;
         progress.accept(100);return out;
     }
 }

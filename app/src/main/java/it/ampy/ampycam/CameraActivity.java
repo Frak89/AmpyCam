@@ -75,6 +75,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
 
     private FrameLayout root;
     private TextureView tv;
+    private FrameLayout previewHolder, zoomLayer;
     private HudView hud;
     private ShutterFx fx;
     private InfoBar infoBar;
@@ -159,10 +160,9 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private float extraZoom() { return info == null ? 1f : Math.max(1f, zoom / Math.max(1f, info.maxZoom)); }
     private void updateZoomPreview() {
         if (tv == null || tv.getWidth() == 0) return;
-        android.graphics.Matrix m = new android.graphics.Matrix();
-        float display=wideSim()?Math.max(.15f,zoom/info.minZoom):extraZoom();
-        m.setScale(display, display, tv.getWidth()/2f, tv.getHeight()/2f);
-        tv.setTransform(m);
+        // Scale a clipped parent, never mutate TextureView's sampling transform during readback.
+        float display=extraZoom();
+        if(zoomLayer!=null){zoomLayer.setPivotX(zoomLayer.getWidth()/2f);zoomLayer.setPivotY(zoomLayer.getHeight()/2f);zoomLayer.setScaleX(display);zoomLayer.setScaleY(display);}
         updateZoomMap();
     }
     private void updateZoomMap(){
@@ -173,7 +173,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         int nativeW=w,nativeH=h;
         // Match the bounded JPEG decode size of the normal Fusion path.
         boolean fusion=!video&&st.mode!=CamState.M_NIGHT&&st.drive==CamState.DR_SINGLE&&st.aeb==0&&(!wantRaw()||extraZoom()>1f)&&(st.flash==CamState.FL_OFF||st.flash==CamState.FL_TORCH||(flashBoost&&st.flash==CamState.FL_ON));
-        if(fusion){int sample=1;while(Math.max(w,h)/sample>3072)sample*=2;w=Math.max(1,w/sample);h=Math.max(1,h/sample);}
+        if(fusion&&extraZoom()<2f){int sample=1;while(Math.max(w,h)/sample>4096)sample*=2;w=Math.max(1,w/sample);h=Math.max(1,h/sample);}
         float a=CamState.ASPECT[st.aspect];
         if(!video){if(w>=h){if(w/(float)h>a)w=Math.round(h*a);else h=Math.round(w/a);}else{if(h/(float)w>a)h=Math.round(w*a);else w=Math.round(h/a);}}
         hud.zoomTotal=zoom;hud.zoomCamera=cameraZoom();hud.zoomWideSim=wideSim();hud.zoomExtra=extraZoom();hud.zoomSampleW=w;hud.zoomSampleH=h;hud.zoomNativeW=nativeW;hud.zoomNativeH=nativeH;
@@ -345,7 +345,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s) { surfaceReady = false; return true; }
             @Override public void onSurfaceTextureUpdated(SurfaceTexture s) { }
         });
-        root.addView(tv, new FrameLayout.LayoutParams(1, 1));
+        previewHolder=new FrameLayout(this);previewHolder.setClipChildren(true);previewHolder.setClipToPadding(true);
+        zoomLayer=new FrameLayout(this);zoomLayer.addView(tv,new FrameLayout.LayoutParams(-1,-1));previewHolder.addView(zoomLayer,new FrameLayout.LayoutParams(-1,-1));root.addView(previewHolder,new FrameLayout.LayoutParams(1,1));
         progressiveView=new android.widget.ImageView(this);progressiveView.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);progressiveView.setAlpha(.40f);progressiveView.setVisibility(View.GONE);root.addView(progressiveView,new FrameLayout.LayoutParams(1,1));
         hud = new HudView(this, th);
         root.addView(hud, new FrameLayout.LayoutParams(-1, -1));
@@ -557,7 +558,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         if (top + ph > H) top = Math.max(0, H - ph);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pw, ph);
         lp.topMargin = top; lp.leftMargin = (W - pw) / 2;
-        tv.setLayoutParams(lp);
+        previewHolder.setLayoutParams(lp);
         progressiveView.setLayoutParams(new FrameLayout.LayoutParams(lp));
         tv.post(this::updateZoomPreview);
         previewRect.set(lp.leftMargin, top, lp.leftMargin + pw, top + ph);
@@ -892,7 +893,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         // Freeze only during asynchronous recording setup; track software zoom while recording.
         if (videoOut != null && !hud.recording) return;
         if(activeFusion!=null)return;
-        zoom = Math.max(.1f, Math.min(1000f, z));
+        if(z<info.minZoom-.001f&&animateChip){hud.showToast(String.format(Locale.US,"MINIMO REALE %.2f× · NESSUN CAMPO VISIVO EXTRA",info.minZoom));}
+        zoom = Math.max(info.minZoom, Math.min(1000f, z));
         if(hud!=null)hud.clearZoomSample();
         renderGeneration++; progressiveView.setVisibility(View.GONE);
         if (videoOut != null && hud.recording) {
@@ -1172,6 +1174,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             int w = Math.max(1, tv.getWidth() / 2), h = Math.max(1, tv.getHeight() / 2);
             Bitmap b = tv.getBitmap(w, h);
             if (b == null) return null;
+            if(extraZoom()>1.001f){int zw=Math.max(1,Math.round(w/extraZoom())),zh=Math.max(1,Math.round(h/extraZoom()));Bitmap crop=Bitmap.createBitmap(b,(w-zw)/2,(h-zh)/2,zw,zh);Bitmap scaled=Bitmap.createScaledBitmap(crop,w,h,true);if(crop!=b&&crop!=scaled)crop.recycle();if(b!=scaled)b.recycle();b=scaled;}
             float sx = w / previewRect.width(), sy = h / previewRect.height();
             int x = (int) ((captureRect.left - previewRect.left) * sx), y = (int) ((captureRect.top - previewRect.top) * sy);
             int cw = Math.min(w - x, (int) (captureRect.width() * sx)), ch = Math.min(h - y, (int) (captureRect.height() * sy));
@@ -1575,13 +1578,9 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             final boolean render=zoom>=10f && !eng.isRecording(); final int generation=renderGeneration;
             int w = render?320:200, h = Math.max(1, Math.round(w * previewRect.height() / previewRect.width()));
             Bitmap b;
-            // TextureView readback with identity transform gives the camera sample before software zoom.
-            android.graphics.Matrix saved=tv.getTransform(new android.graphics.Matrix());
+            // The clipped parent applies display zoom; TextureView readback stays at native camera FOV.
             Bitmap sample=null;
-            try{
-                if(Math.abs(extraZoom()-1f)>.001f||wideSim())tv.setTransform(new android.graphics.Matrix());
-                sample=tv.getBitmap(w,h);
-            }catch(RuntimeException ignored){}finally{tv.setTransform(saved);}
+            try{sample=tv.getBitmap(w,h);}catch(RuntimeException ignored){}
             if(sample==null)return;
             if(zoom!=1f||macro){hud.setZoomSample(sample.copy(Bitmap.Config.ARGB_8888,false));}
             int cw=Math.max(1,Math.round(sample.getWidth()/extraZoom())),ch=Math.max(1,Math.round(sample.getHeight()/extraZoom()));

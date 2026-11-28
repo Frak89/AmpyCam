@@ -46,7 +46,7 @@ final class LocalDetail {
             Bitmap neural=neural(c,work,o);
             if(neural!=work){work.recycle();work=neural;}
         }
-        float targetScale=o.preCropped?3072f/Math.max(w,h):Math.min(1f,3072f/Math.max(w,h));
+        float targetScale=o.preCropped?(Math.max(1f,3072f/Math.max(w,h))):Math.min(1f,3072f/Math.max(w,h));
         int tw=Math.max(1,Math.round(w*targetScale));
         int th=Math.max(1,Math.round(h*targetScale));
         tw=Math.max(tw,work.getWidth()); th=Math.max(th,work.getHeight());
