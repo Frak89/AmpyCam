@@ -93,7 +93,8 @@ jobs:
           VERSION_CODE=$(sed -nE "s/^[[:space:]]*versionCode ([0-9]+).*/\1/p" app/build.gradle | head -1)
           VERSION_NAME=$(sed -nE "s/^[[:space:]]*versionName '([^']+)'.*/\1/p" app/build.gradle | head -1)
           test -n "$VERSION_CODE" && test -n "$VERSION_NAME"
+          SHA256=$(sha256sum out/AmpyCam2.apk | cut -d" " -f1)
           gh release create ampycam2-beta out/AmpyCam2.apk \
             --target "$GITHUB_SHA" --title "AmpyCam2 — $VERSION_NAME" \
-            --notes "versionCode=$VERSION_CODE; versionName=$VERSION_NAME; commit=$GITHUB_SHA. Scarica AmpyCam2.apk e installalo." \
+            --notes "versionCode=$VERSION_CODE; versionName=$VERSION_NAME; sha256=$SHA256; commit=$GITHUB_SHA. Scarica AmpyCam2.apk e installalo." \
             --prerelease
