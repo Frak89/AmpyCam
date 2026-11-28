@@ -33,7 +33,7 @@ jobs:
           if [ -z "$SDKMANAGER" ]; then echo "sdkmanager missing"; exit 1; fi
           (yes | "$SDKMANAGER" --licenses >/dev/null) || true
           "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
-      - name: Require permanent signing key
+      - name: Load permanent signing key (if configured)
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.AMPYCAM_KEYSTORE_B64 }}
@@ -47,10 +47,11 @@ jobs:
             echo "AMPYCAM_STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "AMPYCAM_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
             echo "AMPYCAM_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "AMPYCAM_SIGNED=true" >> "$GITHUB_ENV"
             echo "Stable signing key loaded"
           else
-            echo "::error::Permanent signing key missing. Run tools/setup-signing.ps1 on the owner computer; refusing to publish an incompatible debug APK."
-            exit 1
+            echo "AMPYCAM_SIGNED=false" >> "$GITHUB_ENV"
+            echo "::warning::Permanent signing key missing. Compiling for verification only; no APK will be published."
           fi
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -77,6 +78,7 @@ jobs:
       - name: Build APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
       - name: Verify permanent signer
+        if: env.AMPYCAM_SIGNED == 'true'
         env:
           EXPECTED_CERT: ${{ vars.AMPYCAM_SIGNER_SHA256 }}
         shell: bash
@@ -88,16 +90,19 @@ jobs:
           ACTUAL=$(sed -n "s/^Signer #1 certificate SHA-256 digest: //p" "$RUNNER_TEMP/ampy-signer.txt" | tr -d ":" | tr "A-F" "a-f")
           test "$ACTUAL" = "$(echo "$EXPECTED_CERT" | tr -d ":" | tr "A-F" "a-f")"
       - name: Rename APK
+        if: env.AMPYCAM_SIGNED == 'true'
         run: |
           mkdir -p out
           cp app/build/outputs/apk/debug/app-debug.apk out/AmpyCam2.apk
       - name: Upload APK artifact
+        if: env.AMPYCAM_SIGNED == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: AmpyCam2-APK
           path: out/AmpyCam2.apk
           if-no-files-found: error
       - name: Publish rolling release (download from phone)
+        if: env.AMPYCAM_SIGNED == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
