@@ -1,0 +1,72 @@
+"""Train compact photographic residual restoration CNN; held-out photo test.
+Training photos: scikit-image coffee and Chelsea (CC0), astronaut (NASA public domain).
+Holdout: scikit-image camera, not included in training. Synthetic degradations only.
+"""
+from pathlib import Path
+import numpy as np
+import tensorflow as tf
+from skimage import data
+from scipy.ndimage import gaussian_filter
+tf.keras.utils.set_random_seed(2026)
+rng=np.random.default_rng(2026)
+def luminance(a):
+    a=np.asarray(a,dtype=np.float32)/255
+    return a if a.ndim==2 else a[...,:3]@np.array([.299,.587,.114],np.float32)
+def patches(images,n):
+    out=[]
+    for i in range(n):
+        a=images[i%len(images)]
+        y=rng.integers(0,a.shape[0]-63);x=rng.integers(0,a.shape[1]-63)
+        b=a[y:y+64,x:x+64]
+        b=np.rot90(b,int(rng.integers(0,4)))
+        if rng.random()<.5:b=b[:,::-1]
+        out.append(b)
+    return np.asarray(out,np.float32)[...,None]
+def degrade(hi):
+    out=[]
+    for a in hi:
+        b=gaussian_filter(a[...,0],rng.uniform(.35,1.3))
+        size=int(rng.choice([32,40,48,64]))
+        b=tf.image.resize(tf.image.resize(b[...,None],[size,size],method='area'),[64,64],method='bilinear').numpy()
+        b=np.clip(b+rng.normal(0,rng.uniform(.002,.02),b.shape),0,1)
+        out.append(b)
+    return np.asarray(out,np.float32)
+hi=patches([luminance(data.coffee()),luminance(data.chelsea()),luminance(data.astronaut())],1200)
+lo=degrade(hi)
+test_hi=patches([luminance(data.camera())],96)
+test_lo=degrade(test_hi)
+inp=tf.keras.Input(shape=(64,64,1))
+x=tf.keras.layers.Conv2D(24,3,padding='same',activation='relu')(inp)
+for _ in range(2):
+    residual=x
+    x=tf.keras.layers.Conv2D(24,3,padding='same',activation='relu')(x)
+    x=tf.keras.layers.Conv2D(24,3,padding='same')(x)
+    x=tf.keras.layers.ReLU()(tf.keras.layers.Add()([x,residual]))
+x=tf.keras.layers.Conv2D(1,3,padding='same',kernel_initializer='zeros')(x)
+out=tf.keras.layers.Add()([inp,x])
+net=tf.keras.Model(inp,out)
+net.compile(optimizer=tf.keras.optimizers.Adam(.001),loss='mae')
+net.fit(lo,hi,batch_size=16,epochs=7,verbose=2,validation_split=.1)
+fixed=tf.keras.Input(batch_shape=(1,64,64,1))
+export=tf.keras.Model(fixed,net(fixed))
+export.export('/tmp/ampy_detail_pro_saved')
+conv=tf.lite.TFLiteConverter.from_saved_model('/tmp/ampy_detail_pro_saved')
+conv.optimizations=[tf.lite.Optimize.DEFAULT]
+# Keep floating point I/O and weights for broad delegate compatibility.
+conv.target_spec.supported_types=[tf.float16]
+p=Path('app/src/main/assets/detail_pro.tflite')
+p.write_bytes(conv.convert())
+it=tf.lite.Interpreter(model_path=str(p))
+it.allocate_tensors()
+pred=[]
+for image in test_lo:
+    it.set_tensor(it.get_input_details()[0]['index'],image[None])
+    it.invoke()
+    pred.append(it.get_tensor(it.get_output_details()[0]['index'])[0])
+pred=np.clip(np.asarray(pred),0,1)
+assert np.isfinite(pred).all()
+def psnr(a,b):
+    return float(-10*np.log10(max(1e-12,np.mean((a-b)**2))))
+baseline=psnr(test_lo,test_hi); restored=psnr(pred,test_hi)
+print(f'PRO held-out camera patches: PSNR {baseline:.3f} -> {restored:.3f} dB; params={net.count_params()} bytes={p.stat().st_size}')
+assert restored>baseline, 'Pro model did not improve held-out synthetic degradation'

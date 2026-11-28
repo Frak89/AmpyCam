@@ -42,3 +42,6 @@ Run tools/setup-signing.ps1 on an owner PC with JDK and authenticated GitHub CLI
 
 ## Beta 11 quality audit
 Removed below-minimum fake zoom transform (buttons clamp to native minimum); clipped preview parent handles software crop without toggling TextureView transform during sample readback. Native-resolution central JPEG region decoding for software zoom >=2x, coarse-to-fine gradient registration down to quarter pixel, reference-edge preservation and stricter motion rejection. At lower software zoom, decode limit 4096 px rather than 3072. These are engineering changes, not proven device image-quality gains. Permanent signing setup still required before CI may publish.
+
+## Beta 12
+Separate live guide and larger photographic residual restoration model (24 channels, two residual blocks, ~21k parameters, trained on CC0/NASA example photos from scikit-image; independent camera-image patches used for synthetic degradation PSNR gate). NNAPI delegate requests non-CPU acceleration; actual TPU execution is not assumed. Vulkan continues as separate GPU stage. 1x map holds the last real 1x sample while current zoom thumbnail remains live; not simultaneous physical camera streams. Rectangle is approximate across lens switches and camera movement. Fusion bar fades after successful 100% result, errors remain visible. Permanent signing setup still required.

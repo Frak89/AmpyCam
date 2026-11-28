@@ -38,8 +38,8 @@ final class LocalDetail {
         int ww=Math.max(1,Math.round(cw*s)),hh=Math.max(1,Math.round(ch*s));
         // Never replace a high-resolution crop with a smaller neural working image.
         Bitmap work=crop;
-        if(Math.max(cw,ch)<=768) {
-            float pre=Math.min(4f,768f/Math.max(cw,ch));
+        if(Math.max(cw,ch)<=1536) {
+            float pre=Math.max(1f,Math.min(2f,1024f/Math.max(cw,ch)));
             ww=Math.max(1,Math.round(cw*pre)); hh=Math.max(1,Math.round(ch*pre));
             work=Bitmap.createScaledBitmap(crop,ww,hh,true);
             if(work!=crop)crop.recycle();
@@ -80,8 +80,9 @@ final class LocalDetail {
         }
         return out;
     }
-    private static ByteBuffer model(Context c)throws Exception {
-        try(InputStream in=c.getAssets().open("detail.tflite");ByteArrayOutputStream out=new ByteArrayOutputStream()){
+    private static ByteBuffer model(Context c)throws Exception {return model(c,"detail.tflite");}
+    private static ByteBuffer model(Context c,String asset)throws Exception {
+        try(InputStream in=c.getAssets().open(asset);ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
             byte[] bytes=out.toByteArray();ByteBuffer b=ByteBuffer.allocateDirect(bytes.length).order(ByteOrder.nativeOrder());b.put(bytes);b.rewind();return b;
         }
@@ -138,25 +139,26 @@ final class LocalDetail {
             try {
                 Interpreter.Options opts=new Interpreter.Options().setNumThreads(3);
                 boolean use=attempt==0 && Build.VERSION.SDK_INT>=28;
-                if(use){d=new NnApiDelegate();opts.addDelegate(d);}
-                try(Interpreter net=new Interpreter(model(c),opts)){
+                if(use){NnApiDelegate.Options nn=new NnApiDelegate.Options();nn.setUseNnapiCpu(false);d=new NnApiDelegate(nn);opts.addDelegate(d);}
+                try(Interpreter net=new Interpreter(model(c,"detail_pro.tflite"),opts)){
                     int w=b.getWidth(),h=b.getHeight();int[] src=new int[w*h],dst=new int[w*h];
                     b.getPixels(src,0,w,0,0,w,h);
                     float[][][][] in=new float[1][TILE][TILE][1],out=new float[1][TILE][TILE][1];
-                    int completed=0,total=((w+STEP-1)/STEP)*((h+STEP-1)/STEP);
-                    for(int ty=0;ty<h;ty+=STEP)for(int tx=0;tx<w;tx+=STEP){
+                    final int halo=8,step=TILE-2*halo;
+                    int completed=0,total=((w+step-1)/step)*((h+step-1)/step);
+                    for(int ty=0;ty<h;ty+=step)for(int tx=0;tx<w;tx+=step){
                         for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
-                            int x=Math.max(0,Math.min(w-1,tx+i-HALO)),yy=Math.max(0,Math.min(h-1,ty+j-HALO));
+                            int x=Math.max(0,Math.min(w-1,tx+i-halo)),yy=Math.max(0,Math.min(h-1,ty+j-halo));
                             in[0][j][i][0]=y(src[yy*w+x])/255f;
                         }
                         net.run(in,out);ImageSaver.progress(o,71+16*(++completed)/total);
-                        for(int j=0;j<STEP&&ty+j<h;j++)for(int i=0;i<STEP&&tx+i<w;i++){
+                        for(int j=0;j<step&&ty+j<h;j++)for(int i=0;i<step&&tx+i<w;i++){
                             int k=(ty+j)*w+tx+i;
-                            float delta=(out[0][j+HALO][i+HALO][0]-in[0][j+HALO][i+HALO][0])*255f;
-                            dst[k]=shift(src[k],Float.isFinite(delta)?Math.max(-12,Math.min(12,delta*.7f)):0);
+                            float delta=(out[0][j+halo][i+halo][0]-in[0][j+halo][i+halo][0])*255f;
+                            dst[k]=shift(src[k],Float.isFinite(delta)?Math.max(-24,Math.min(24,delta*.85f)):0);
                         }
                     }
-                    o.detailBackend=use?"NNAPI requested (device execution unverified)":"TFLite CPU";
+                    o.detailBackend=use?"NNAPI Pro (accelerator requested; actual TPU unverified)":"TFLite Pro CPU";
                     return Bitmap.createBitmap(dst,w,h,Bitmap.Config.ARGB_8888);
                 }
             }catch(Exception|LinkageError ignored){}finally{if(d!=null)d.close();}

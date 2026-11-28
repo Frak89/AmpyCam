@@ -63,8 +63,9 @@ jobs:
           python-version: '3.11'
       - name: Train and export local model
         run: |
-          pip install tensorflow-cpu==2.16.1
+          pip install tensorflow-cpu==2.16.1 scikit-image==0.25.2
           python tools/train_detail.py
+          python tools/train_detail_pro.py
       - name: Build Vulkan compute backend (arm64)
         shell: bash
         run: |

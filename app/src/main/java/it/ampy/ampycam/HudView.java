@@ -42,9 +42,12 @@ public class HudView extends View {
     public float zoomTotal=1f,zoomCamera=1f,zoomExtra=1f;
     public int zoomSampleW,zoomSampleH,zoomNativeW,zoomNativeH,zoomCropW,zoomCropH;
     public boolean zoomVideo,zoomWideSim;
-    private Bitmap zoomSample;
+    private Bitmap zoomSample,baseSample;
+    private long baseAt;
+    public void setBaseSample(Bitmap sample){baseSample=sample;baseAt=android.os.SystemClock.elapsedRealtime();invalidate();}
     public void setZoomSample(Bitmap sample){zoomSample=sample;invalidate();}
-    public void clearZoomSample(){zoomSample=null;invalidate();}
+    public void clearZoomDetail(){zoomSample=null;invalidate();}
+    public void clearZoomSample(){zoomSample=null;baseSample=null;baseAt=0;invalidate();}
     public float uiRot = 0;                      // texts turn with the phone
     public InfoBar strip;                        // drawn here, rotated, when the phone is sideways
 
@@ -347,7 +350,7 @@ public class HudView extends View {
             c.restore();
             anim = true;
         }
-        if(Math.abs(zoomTotal-1f)>.01f&&zoomSampleW>0&&zoomSampleH>0)drawZoomMap(c);
+        if(zoomSampleW>0&&zoomSampleH>0)drawZoomMap(c);
         if (mfAssist > 1) {
             t.setTextSize(dp(12)); t.setTextAlign(Paint.Align.RIGHT); t.setColor(0xffffd16a);
             c.drawText("× " + mfAssist, view.right - dp(12), view.bottom - dp(12), t);
@@ -366,18 +369,18 @@ public class HudView extends View {
         p.setStyle(Paint.Style.FILL);p.setColor(0xe008101b);c.drawRoundRect(left,top,right,bottom,dp(7),dp(7),p);
         p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));p.setColor(0x8878dfc7);c.drawRoundRect(left,top,right,bottom,dp(7),dp(7),p);
         t.setTextAlign(Paint.Align.CENTER);t.setTextSize(dp(10));t.setColor(0xffe6f4fa);
-        c.drawText(zoomWideSim?"WIDE SIM · NO FOV":zoomVideo?"LIVE VIDEO":"LIVE SAMPLE",left+width/2,top+dp(13),t);
-        float aw=width-dp(16),ah=dp(69),ratio=zoomSample!=null?zoomSample.getWidth()/(float)zoomSample.getHeight():zoomSampleW/(float)zoomSampleH;
+        c.drawText(baseSample==null?"VAI A 1× PER MAPPA":Math.abs(zoomTotal-1f)<.015f?"BASE 1× LIVE":"BASE 1× CONGELATA",left+width/2,top+dp(13),t);
+        float aw=width-dp(16),ah=dp(69),ratio=baseSample!=null?baseSample.getWidth()/(float)baseSample.getHeight():zoomSampleW/(float)zoomSampleH;
         float fw=Math.min(aw,ah*ratio),fh=fw/ratio,cy=top+dp(53),cx=left+width/2;
         RectF frame=new RectF(cx-fw/2,cy-fh/2,cx+fw/2,cy+fh/2);
         p.setStyle(Paint.Style.FILL);p.setColor(0xff243444);c.drawRect(frame,p);
-        if(zoomSample!=null)c.drawBitmap(zoomSample,null,frame,bp);
+        if(baseSample!=null)c.drawBitmap(baseSample,null,frame,bp);
         p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(.7f));p.setColor(0xff8096aa);c.drawRect(frame,p);
-        float zw=fw/Math.max(1f,zoomExtra),zh=fh/Math.max(1f,zoomExtra);
-        p.setColor(0xff71f5ce);p.setStrokeWidth(dp(1));c.drawRect(cx-zw/2,cy-zh/2,cx+zw/2,cy+zh/2,p);
+        float zw=fw/Math.max(1f,zoomTotal),zh=fh/Math.max(1f,zoomTotal);
+        p.setColor(0xff71f5ce);p.setStrokeWidth(dp(1));if(baseSample!=null)c.drawRect(cx-zw/2,cy-zh/2,cx+zw/2,cy+zh/2,p);
         if(zw<dp(5)||zh<dp(5)){c.drawLine(cx-dp(4),cy,cx+dp(4),cy,p);c.drawLine(cx,cy-dp(4),cx,cy+dp(4),p);}
         if(zoomSample!=null){
-            int sw=zoomSample.getWidth(),sh=zoomSample.getHeight(),cw=Math.max(1,Math.round(sw/Math.max(1f,zoomExtra))),ch=Math.max(1,Math.round(sh/Math.max(1f,zoomExtra)));
+            int sw=zoomSample.getWidth(),sh=zoomSample.getHeight(),cw=sw,ch=sh;
             android.graphics.Rect src=new android.graphics.Rect((sw-cw)/2,(sh-ch)/2,(sw-cw)/2+cw,(sh-ch)/2+ch);
             float dw=Math.min(aw,dp(39)*cw/ch),dh=dw*ch/cw;
             RectF dst=new RectF(cx-dw/2,top+dp(113)-dh/2,cx+dw/2,top+dp(113)+dh/2);

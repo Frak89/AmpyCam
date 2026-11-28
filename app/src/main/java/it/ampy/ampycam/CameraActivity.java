@@ -112,15 +112,27 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     private TextView fusionProgressText;
     private final Handler fusionUi=new Handler(Looper.getMainLooper());
     private ImageSaver.Result shownFusion;
+    private long fusionFadeId=Long.MIN_VALUE;
+    private boolean fusionFaded;
     private final Runnable fusionPoll=new Runnable(){public void run(){updateFusionProgress();fusionUi.postDelayed(this,250);}};
     private void updateFusionProgress(){
         if(fusionBar==null)return;
         FusionService.Status status=FusionService.status;
         if(status==null){fusionBar.setVisibility(View.GONE);fusionProgressText.setVisibility(View.GONE);return;}
+        if(status.result!=null&&status.result!=shownFusion&&status.result.uri!=null){shownFusion=status.result;delivered(status.result.uri,status.result.thumb,false);}
+        if(fusionFadeId!=status.id){
+            fusionBar.animate().cancel();fusionProgressText.animate().cancel();fusionFadeId=status.id;fusionFaded=false;
+            fusionBar.setAlpha(1f);fusionProgressText.setAlpha(1f);
+        }
+        if(fusionFaded)return;
         fusionBar.setVisibility(View.VISIBLE);fusionProgressText.setVisibility(View.VISIBLE);
         fusionBar.setProgress(status.percent);
         fusionProgressText.setText("FUSION · "+status.percent+"% · "+status.stage);
-        if(status.result!=null&&status.result!=shownFusion&&status.result.uri!=null){shownFusion=status.result;delivered(status.result.uri,status.result.thumb,false);}
+        if(!status.busy&&status.percent==100&&status.result!=null&&status.result.uri!=null){
+            fusionFaded=true;final long completed=status.id;
+            fusionBar.animate().alpha(0f).setStartDelay(1100).setDuration(650).withEndAction(()->{if(fusionFadeId==completed)fusionBar.setVisibility(View.GONE);}).start();
+            fusionProgressText.animate().alpha(0f).setStartDelay(1100).setDuration(650).withEndAction(()->{if(fusionFadeId==completed)fusionProgressText.setVisibility(View.GONE);}).start();
+        }
     }
     private final Handler fusionTimer=new Handler(Looper.getMainLooper());
     private boolean flashBoost;
@@ -895,7 +907,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         if(activeFusion!=null)return;
         if(z<info.minZoom-.001f&&animateChip){hud.showToast(String.format(Locale.US,"MINIMO REALE %.2f× · NESSUN CAMPO VISIVO EXTRA",info.minZoom));}
         zoom = Math.max(info.minZoom, Math.min(1000f, z));
-        if(hud!=null)hud.clearZoomSample();
+        if(hud!=null)hud.clearZoomDetail();
         renderGeneration++; progressiveView.setVisibility(View.GONE);
         if (videoOut != null && hud.recording) {
             videoSuper |= zoom >= 5f;
@@ -1582,10 +1594,11 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             Bitmap sample=null;
             try{sample=tv.getBitmap(w,h);}catch(RuntimeException ignored){}
             if(sample==null)return;
-            if(zoom!=1f||macro){hud.setZoomSample(sample.copy(Bitmap.Config.ARGB_8888,false));}
+            if(Math.abs(cameraZoom()-1f)<.015f&&Math.abs(extraZoom()-1f)<.015f)hud.setBaseSample(sample.copy(Bitmap.Config.ARGB_8888,false));
             int cw=Math.max(1,Math.round(sample.getWidth()/extraZoom())),ch=Math.max(1,Math.round(sample.getHeight()/extraZoom()));
             Bitmap part=Bitmap.createBitmap(sample,(sample.getWidth()-cw)/2,(sample.getHeight()-ch)/2,cw,ch);
             b=Bitmap.createScaledBitmap(part,w,h,true);if(part!=sample&&part!=b)part.recycle();if(sample!=b)sample.recycle();
+            if(b!=null)hud.setZoomSample(b.copy(Bitmap.Config.ARGB_8888,false));
             if (b == null) return;
             analysisBusy = true;
             boolean peaking = pr.b("peaking", false) || st.af == CamState.AF_MF;
