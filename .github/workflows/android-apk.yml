@@ -103,13 +103,13 @@ jobs:
         if: env.AMPYCAM_SIGNED != 'true'
         run: |
           mkdir -p test-out
-          cp app/build/outputs/apk/debug/app-debug.apk test-out/AmpyCam2-Beta12-TEST.apk
+          cp app/build/outputs/apk/debug/app-debug.apk test-out/AmpyCam2-Beta13-TEST.apk
           printf '%s\n' 'TEST ONLY: debug signature may differ from existing installation. Not an automatic update. Back up app data before uninstalling any installed version.' > test-out/README.txt
       - name: Upload manual test APK
         if: env.AMPYCAM_SIGNED != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: AmpyCam2-Beta12-TEST
+          name: AmpyCam2-Beta13-TEST
           path: test-out/
           if-no-files-found: error
       - name: Verify permanent signer

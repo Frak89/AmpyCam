@@ -1259,16 +1259,18 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         shot.frozenZoom = cameraZoom();
         if(wideSim())hud.showToast("SCATTO AL MINIMO REALE "+cameraZoom()+"×");
         if (!shot.yuv && !shot.raw && (!shot.precapture||shot.flashBurst) && shot.frames.size()==1 && st.drive==0) {
-            int n=shot.flashBurst?2:zoom>=100f?8:zoom>=20f?6:zoom>=5f?5:3;
+            int n=shot.flashBurst?2:zoom>=100f?12:zoom>=20f?10:zoom>=5f?8:baseIso>=1200?10:baseIso>=400?8:5;
+            android.os.PowerManager thermal=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+            if(!shot.flashBurst&&Build.VERSION.SDK_INT>=29&&thermal!=null&&thermal.getCurrentThermalStatus()>=android.os.PowerManager.THERMAL_STATUS_MODERATE)n=Math.min(n,4);
             shot.sequential=true;
             long[] exp=shot.frames.get(0);
             for(int i=1;i<n;i++)shot.frames.add(exp.clone());
-            shot.meta.put("fusion",new MultiFrame.Batch(n));
+            shot.meta.put("fusion",new MultiFrame.Batch(n,Math.min(96L*1024*1024,Math.max(32L*1024*1024,Runtime.getRuntime().maxMemory()/6))));
             fusionBusy=true; activeFusion=shot; fusionReport=(shot.flashBurst?"FLASH BURST ":"FUSION ")+"0/"+n;
             FusionService.begin(this,shot.id,n);updateFusionProgress();
             hud.showToast("FUSION · "+n+" SCATTI");
             fusionDeadline=()->{if(!saver.isShutdown()&&activeFusion==shot){eng.cancelSequence(shot);saver.execute(()->finishFusion(shot));}};
-            fusionTimer.postDelayed(fusionDeadline,45000);
+            fusionTimer.postDelayed(fusionDeadline,Math.max(45000L,n*6000L));
         }
         if(shot.meta.get("fusion")==null)fusionReport=shot.precapture?"FUSION OFF · FLASH":shot.raw?"FUSION OFF · RAW":"FUSION OFF · MODALITA";
         if (o.extraZoom > 1f) { o.portrait = false; }
@@ -1407,7 +1409,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         try {
             if(batch.original==null||batch.frames.isEmpty())throw new java.io.IOException("Nessun JPEG ricevuto");
             ImageSaver.Opts o=(ImageSaver.Opts)shot.meta.get("opts");
-            o.flashBurst=shot.flashBurst;o.flashFired=shot.flashFired;o.flashReported=shot.flashReported;
+            o.flashBurst=shot.flashBurst;o.flashFired=shot.flashFired;o.flashReported=shot.flashReported;o.cameraId=shot.cameraId;o.physicalId=shot.physicalId;
             FusionService.submit(getApplicationContext(),shot.id,batch,o,fileNoFor(shot,0));
         }catch(Exception|OutOfMemoryError ex){
             android.util.Log.e("AmpyCam2","Fusion handoff",ex);
@@ -1427,9 +1429,9 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                         batch.original=ImageSaver.saveOriginal(this,jpeg,fileNoFor(shot,0));
                         ui.post(()->{delivered(batch.original.uri,batch.original.thumb,false);hud.showToast("ORIGINALE SALVO · FUSION");});
                     }
-                    batch.add(jpeg);
+                    boolean stored=batch.add(jpeg);
                     int received=++batch.received;FusionService.captureProgress(getApplicationContext(),shot.id,received,batch.expected);ui.post(()->fusionReport="FUSION "+received+"/"+batch.expected+" · RAM");
-                    if(received>=batch.expected)finishFusion(shot);
+                    if(!stored||received>=batch.expected){if(!stored)eng.cancelSequence(shot);finishFusion(shot);}
                 }catch(Exception|OutOfMemoryError ex){android.util.Log.e("AmpyCam2","Burst",ex);eng.cancelSequence(shot);finishFusion(shot);}
             });
             return;

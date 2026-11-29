@@ -50,7 +50,7 @@ public final class ImageSaver {
         public String style = "standard"; public float aspect = 4 / 3f; public int quality = 95;
         public boolean portrait; public RectF subject; public int blur = 60; public String model = "AmpyCam";
         public String lens = ""; public String dial = "P"; public boolean mirror;
-        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst, losslessMaster; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none"; public int fused=1;
+        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst, losslessMaster; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none",neuralError="none",cameraId="unknown",physicalId="unknown"; public int fused=1,neuralTiles,neuralTotal,storedFrames,localAligned; public long neuralMs,neuralChanged; public float neuralMean,phaseDiversity;
     }
 
     private ImageSaver() { }
@@ -79,10 +79,10 @@ public final class ImageSaver {
     }
     static Result saveFusion(Context c,MultiFrame.Batch batch,Opts o,int fileNo,java.util.function.Consumer<Result> onSaved)throws Exception{
         Result baseline=null; Bitmap bmp=null; File tmp=null,refFile=null;
-        o.requestedFrames=batch.expected;o.receivedFrames=batch.received;
+        o.requestedFrames=batch.expected;o.receivedFrames=batch.received;o.storedFrames=batch.frames.size();
         try{
             progress(o,25);MultiFrame.Fused fused=MultiFrame.merge(batch.frames,o.extraZoom,pct->progress(o,25+pct*35/100));
-            o.fused=fused.count;o.preCropped=fused.preCropped;o.drizzle=fused.superResolved;o.sourceW=fused.sourceW;o.sourceH=fused.sourceH;o.coverage=fused.coverage;
+            o.fused=fused.count;o.preCropped=fused.preCropped;o.drizzle=fused.superResolved;o.sourceW=fused.sourceW;o.sourceH=fused.sourceH;o.coverage=fused.coverage;o.localAligned=fused.localAligned;o.phaseDiversity=fused.phaseDiversity;
             bmp=fused.bitmap;
             refFile=File.createTempFile("ref_",".jpg",c.getCacheDir());
             try(FileOutputStream s=new FileOutputStream(refFile)){s.write(fused.reference);}
@@ -156,7 +156,7 @@ public final class ImageSaver {
     private static void stamp(ExifInterface e, Opts o, PictureStyle ps) {
         e.setAttribute(ExifInterface.TAG_SOFTWARE, "AmpyCam2 · " + ps.name + " · " + o.dial);
         e.setAttribute(ExifInterface.TAG_ARTIST, "AmpyCam");
-        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; frames=" + o.fused + "/" + o.receivedFrames + "/" + o.requestedFrames + "; source crop=" + o.sourceW + "x" + o.sourceH + "; SR2x=" + o.drizzle + "; flash fired/reported=" + o.flashFired + "/" + o.flashReported + "; coverage=" + o.coverage + "; restoration=" + o.detailBackend);
+        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; frames=" + o.fused + "/" + o.receivedFrames + "/" + o.requestedFrames + "; source crop=" + o.sourceW + "x" + o.sourceH + "; SR2x=" + o.drizzle + "; flash fired/reported=" + o.flashFired + "/" + o.flashReported + "; coverage=" + o.coverage + "; restoration=" + o.detailBackend + "; neural tiles=" + o.neuralTiles + "/" + o.neuralTotal + "; neural ms=" + o.neuralMs + "; neural mean delta=" + o.neuralMean + "; neural changed=" + o.neuralChanged + "; neural fallback=" + o.neuralError + "; buffered=" + o.storedFrames + "; local aligned=" + o.localAligned + "; phase diversity=" + o.phaseDiversity + "; camera=" + o.cameraId + "; physical=" + o.physicalId);
     }
 
     private static final String[] TAGS = {

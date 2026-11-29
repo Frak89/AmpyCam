@@ -7,13 +7,13 @@ import java.util.List;
 /** Bounded RAM stack. Translation registration, sharpest-reference selection and robust fusion. */
 final class MultiFrame {
     static final class Batch {
-        final int expected; int received; boolean finished; long bytes;
+        final int expected; final long limit; int received; boolean finished; long bytes;
         final List<byte[]> frames=new ArrayList<>();
         ImageSaver.Result original;
-        Batch(int n){expected=n;}
-        void add(byte[] jpeg){if(jpeg!=null&&jpeg.length>0&&(frames.isEmpty()||bytes+jpeg.length<=32L*1024*1024)){frames.add(jpeg);bytes+=jpeg.length;}}
+        Batch(int n,long limit){expected=n;this.limit=limit;}
+        boolean add(byte[] jpeg){if(jpeg==null||jpeg.length==0||(!frames.isEmpty()&&bytes+jpeg.length>limit))return false;frames.add(jpeg);bytes+=jpeg.length;return true;}
     }
-    static final class Fused { Bitmap bitmap; byte[] reference; int count; boolean superResolved,preCropped; float coverage; int sourceW,sourceH; }
+    static final class Fused { Bitmap bitmap; byte[] reference; int count; boolean superResolved,preCropped; float coverage; int sourceW,sourceH,localAligned; float phaseDiversity; }
     static Bitmap decode(byte[] jpeg){return decode(jpeg,1f);}
     static Bitmap decode(byte[] jpeg,float zoom){
         BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;
@@ -99,6 +99,40 @@ final class MultiFrame {
         }
         return new double[]{bx,by};
     }
+    // Local sampled alignment field; smoothly interpolate neighboring blocks rather than hard seams.
+    private static final class LocalField {
+        final int cols,rows;final float[] dx,dy;final int block=192;int refined;
+        LocalField(int[] a,int[] b,int w,int h,int left,int top,int rw,int rh,double sx,double sy){
+            cols=(rw+block-1)/block+1;rows=(rh+block-1)/block+1;dx=new float[cols*rows];dy=new float[dx.length];
+            for(int j=0;j<rows;j++)for(int i=0;i<cols;i++){
+                int k=j*cols+i,cx=left+Math.min(rw-1,i*block),cy=top+Math.min(rh-1,j*block);
+                double baseline=patchCost(a,b,w,h,cx,cy,sx,sy),best=baseline,bx=sx,by=sy;
+                for(double yy:new double[]{-.5,0,.5})for(double xx:new double[]{-.5,0,.5}){
+                    double cost=patchCost(a,b,w,h,cx,cy,sx+xx,sy+yy);
+                    if(cost<best){best=cost;bx=sx+xx;by=sy+yy;}
+                }
+                if(Double.isFinite(baseline)&&best<baseline*.92){refined++;}else{bx=sx;by=sy;}
+                dx[k]=(float)bx;dy[k]=(float)by;
+            }
+        }
+        float x(int i,int j){return interpolate(dx,i,j);}
+        float y(int i,int j){return interpolate(dy,i,j);}
+        private float interpolate(float[] a,int x,int y){
+            int i=Math.min(cols-2,x/block),j=Math.min(rows-2,y/block),k=j*cols+i;
+            float u=(x%block)/(float)block,v=(y%block)/(float)block;
+            return (a[k]*(1-u)+a[k+1]*u)*(1-v)+(a[k+cols]*(1-u)+a[k+cols+1]*u)*v;
+        }
+    }
+    private static double patchCost(int[] a,int[] b,int w,int h,int cx,int cy,double sx,double sy){
+        double err=0,texture=0;int n=0;
+        for(int y=Math.max(2,cy-36);y<Math.min(h-2,cy+37);y+=6)for(int x=Math.max(2,cx-36);x<Math.min(w-2,cx+37);x+=6){
+            double xx=x+sx,yy=y+sy;if(xx<2||yy<2||xx>=w-2||yy>=h-2)continue;
+            int k=y*w+x;float ax=MultiFrame.y(a[k+1])-MultiFrame.y(a[k-1]),ay=MultiFrame.y(a[k+w])-MultiFrame.y(a[k-w]);
+            float bx=MultiFrame.y(bilinear(b,w,xx+1,yy))-MultiFrame.y(bilinear(b,w,xx-1,yy)),by=MultiFrame.y(bilinear(b,w,xx,yy+1))-MultiFrame.y(bilinear(b,w,xx,yy-1));
+            err+=Math.min(40,Math.abs(ax-bx)+Math.abs(ay-by));texture+=Math.abs(ax)+Math.abs(ay);n++;
+        }
+        return n<16||texture/n<4?Double.POSITIVE_INFINITY:err/n;
+    }
     // Deposit actual displaced sensor samples onto a 2x lattice; interpolate holes
     // from the robust native-resolution stack, rather than inventing measurements.
     private static final class Drizzle {
@@ -153,10 +187,10 @@ final class MultiFrame {
         int rh=Math.min(h,Math.max(64,(int)Math.ceil(h/Math.max(1f,zoom)*1.25f)));
         // At native zoom, cap fusion area memory; use reference elsewhere.
         int left=(w-rw)/2,top=(h-rh)/2;
-        int[] merged=pixels.clone(); byte[] weights=new byte[rw*rh]; java.util.Arrays.fill(weights,(byte)1);
+        int[] merged=pixels.clone(); short[] weights=new short[rw*rh]; java.util.Arrays.fill(weights,(short)256);
         int cw=Math.max(1,Math.round(w/Math.max(1f,zoom))),ch=Math.max(1,Math.round(h/Math.max(1f,zoom)));
-        Drizzle sr=originalZoom>=2f&&Math.max(cw,ch)<=768&&Math.min(cw,ch)>=4?new Drizzle(pixels,w,h,cw,ch):null;
-        Grid a=grids.get(best);int accepted=1;
+        Drizzle sr=Math.max(cw,ch)<=768&&Math.min(cw,ch)>=4?new Drizzle(pixels,w,h,cw,ch):null;
+        Grid a=grids.get(best);int accepted=1,localAligned=0;float phaseDiversity=0;
         float span=Math.min(1f,Math.max(.18f,2.4f/Math.max(1f,zoom)));
         for(int k=0;k<frames.size();k++){
             progress.accept(25+65*k/frames.size());if(k==best)continue;Grid g=grids.get(k);
@@ -175,22 +209,23 @@ final class MultiFrame {
                 int step=Math.max(1,Math.min(rw,rh)/64);
                 for(int j=0;j<rh;j+=step)for(int i=0;i<rw;i+=step){double x=i+left+sx,y=j+top+sy;if(x<0||x>=w-1||y<0||y>=h-1)continue;tested++;if(Math.abs(y(bilinear(src,w,x,y))-y(pixels[(j+top)*w+i+left]))<=24)consistent++;}
                 if(tested==0||consistent*2<tested)continue;
+                LocalField field=new LocalField(pixels,src,w,h,left,top,rw,rh,sx,sy);localAligned+=field.refined;
                 for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){
-                    double x=i+left+sx,y=j+top+sy;
+                    double x=i+left+field.x(i,j),y=j+top+field.y(i,j);
                     if(x<0||x>=w-1||y<0||y>=h-1)continue;
                     int c=bilinear(src,w,x,y),at=(j+top)*w+i+left,refc=pixels[at],q=j*rw+i;
                     float diff=Math.abs(y(c)-y(refc));if(diff>24)continue;
-                    int count=weights[q]&255;
+                    int count=weights[q]&65535;
                     float weight=1f/(1f+diff/8f);
                     // Preserve reference edge detail rather than averaging misregistered contours.
                     if(i+left>0&&i+left<w-1&&j+top>0&&j+top<h-1){float edge=Math.abs(y(pixels[at+1])-y(pixels[at-1]))+Math.abs(y(pixels[at+w])-y(pixels[at-w]));weight/=1f+edge/35f;}
-                    merged[at]=blend(merged[at],c,weight/(count+weight));
-                    weights[q]=(byte)(count+1);used++;
+                    int wt=Math.max(1,Math.round(256*weight));merged[at]=blend(merged[at],c,wt/(float)(count+wt));
+                    weights[q]=(short)Math.min(65535,count+wt);used++;
                 }
-                if(used>0){accepted++;if(sr!=null&&used>=Math.max(4,rw*rh/4))sr.add(src,sx,sy);}
+                if(used>=Math.max(1,rw*rh/4)){accepted++;phaseDiversity+=Math.max(Math.abs(sx-Math.rint(sx)),Math.abs(sy-Math.rint(sy)));if(sr!=null)sr.add(src,sx,sy);}
             }finally{b.recycle();}
         }
-        progress.accept(94);Fused out=new Fused();out.reference=frames.get(best);out.count=accepted;out.sourceW=cw;out.sourceH=ch;
+        progress.accept(94);Fused out=new Fused();out.reference=frames.get(best);out.count=accepted;out.sourceW=cw;out.sourceH=ch;out.localAligned=localAligned;out.phaseDiversity=phaseDiversity/Math.max(1,accepted-1);
         if(sr!=null&&accepted>=2&&sr.diverse){out.bitmap=sr.finish(merged);out.superResolved=true;out.coverage=sr.coverage;}
         else out.bitmap=Bitmap.createBitmap(merged,(h-ch)/2*w+(w-cw)/2,w,cw,ch,Bitmap.Config.ARGB_8888);
         out.preCropped=true;

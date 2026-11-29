@@ -35,7 +35,7 @@ hi=patches([luminance(data.coffee()),luminance(data.chelsea()),luminance(data.as
 lo=degrade(hi)
 test_hi=patches([luminance(data.camera())],96)
 test_lo=degrade(test_hi)
-inp=tf.keras.Input(shape=(64,64,1))
+inp=tf.keras.Input(shape=(None,None,1))
 x=tf.keras.layers.Conv2D(24,3,padding='same',activation='relu')(inp)
 for _ in range(2):
     residual=x
@@ -47,7 +47,7 @@ out=tf.keras.layers.Add()([inp,x])
 net=tf.keras.Model(inp,out)
 net.compile(optimizer=tf.keras.optimizers.Adam(.001),loss='mae')
 net.fit(lo,hi,batch_size=16,epochs=7,verbose=2,validation_split=.1)
-fixed=tf.keras.Input(batch_shape=(1,64,64,1))
+fixed=tf.keras.Input(batch_shape=(1,128,128,1))
 export=tf.keras.Model(fixed,net(fixed))
 export.export('/tmp/ampy_detail_pro_saved')
 conv=tf.lite.TFLiteConverter.from_saved_model('/tmp/ampy_detail_pro_saved')
@@ -60,9 +60,10 @@ it=tf.lite.Interpreter(model_path=str(p))
 it.allocate_tensors()
 pred=[]
 for image in test_lo:
-    it.set_tensor(it.get_input_details()[0]['index'],image[None])
+    tile=np.pad(image,((32,32),(32,32),(0,0)),mode='edge')
+    it.set_tensor(it.get_input_details()[0]['index'],tile[None])
     it.invoke()
-    pred.append(it.get_tensor(it.get_output_details()[0]['index'])[0])
+    pred.append(it.get_tensor(it.get_output_details()[0]['index'])[0,32:96,32:96,:])
 pred=np.clip(np.asarray(pred),0,1)
 assert np.isfinite(pred).all()
 def psnr(a,b):

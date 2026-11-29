@@ -43,8 +43,8 @@ public final class FusionService extends Service {
                 o.progress=p->update(id,p,phase(p),true,null);
                 update(id,25,"ALLINEAMENTO",true,null);
                 ImageSaver.Result result=ImageSaver.saveFusion(app,batch,o,fileNo,base->update(id,70,base.status,true,base));
-                boolean original=result.name!=null&&result.name.startsWith("ORIG_");
-                update(id,original?Math.min(99,status.percent):100,result.status,false,result);
+                boolean fallback=result.name!=null&&result.name.startsWith("ORIG_")||result.status!=null&&result.status.contains("BASE SALVA");
+                update(id,fallback?Math.min(99,status.percent):100,result.status,false,result);
             }catch(Exception|OutOfMemoryError e){android.util.Log.e(TAG,"Fusion",e);fail(app,id,"ERRORE · "+e.getClass().getSimpleName(),batch.original);}
             finally{o.progress=null;batch.frames.clear();}
         });

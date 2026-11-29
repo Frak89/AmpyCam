@@ -38,14 +38,14 @@ final class LocalDetail {
         int ww=Math.max(1,Math.round(cw*s)),hh=Math.max(1,Math.round(ch*s));
         // Never replace a high-resolution crop with a smaller neural working image.
         Bitmap work=crop;
-        if(Math.max(cw,ch)<=1536) {
+        // All resolutions enter the neural stage. Small zoom crops may be pre-enlarged.
+        if(Math.max(cw,ch)<1024){
             float pre=Math.max(1f,Math.min(2f,1024f/Math.max(cw,ch)));
-            ww=Math.max(1,Math.round(cw*pre)); hh=Math.max(1,Math.round(ch*pre));
-            work=Bitmap.createScaledBitmap(crop,ww,hh,true);
-            if(work!=crop)crop.recycle();
-            Bitmap neural=neural(c,work,o);
-            if(neural!=work){work.recycle();work=neural;}
+            ww=Math.max(1,Math.round(cw*pre));hh=Math.max(1,Math.round(ch*pre));
+            work=Bitmap.createScaledBitmap(crop,ww,hh,true);if(work!=crop)crop.recycle();
         }
+        Bitmap restored=neural(c,work,o);
+        if(restored!=work){work.recycle();work=restored;}
         float targetScale=o.preCropped?(Math.max(1f,3072f/Math.max(w,h))):Math.min(1f,3072f/Math.max(w,h));
         int tw=Math.max(1,Math.round(w*targetScale));
         int th=Math.max(1,Math.round(h*targetScale));
@@ -134,34 +134,52 @@ final class LocalDetail {
         void close(){if(net!=null){net.close();net=null;}if(delegate!=null){delegate.close();delegate=null;}backend="CPU";}
     }
     private static Bitmap neural(Context c,Bitmap b,ImageSaver.Opts o) {
+        final int tile=128,halo=8,step=tile-2*halo;
+        final int w=b.getWidth(),h=b.getHeight(),total=((w+step-1)/step)*((h+step-1)/step);
+        o.neuralTotal=total;
         for(int attempt=0;attempt<2;attempt++){
-            NnApiDelegate d=null;
-            try {
+            NnApiDelegate d=null;Bitmap dst=null;
+            boolean use=attempt==0&&Build.VERSION.SDK_INT>=28;
+            if(attempt==0&&!use)continue;
+            long started=android.os.SystemClock.elapsedRealtime();
+            try{
                 Interpreter.Options opts=new Interpreter.Options().setNumThreads(3);
-                boolean use=attempt==0 && Build.VERSION.SDK_INT>=28;
                 if(use){NnApiDelegate.Options nn=new NnApiDelegate.Options();nn.setUseNnapiCpu(false);d=new NnApiDelegate(nn);opts.addDelegate(d);}
                 try(Interpreter net=new Interpreter(model(c,"detail_pro.tflite"),opts)){
-                    int w=b.getWidth(),h=b.getHeight();int[] src=new int[w*h],dst=new int[w*h];
-                    b.getPixels(src,0,w,0,0,w,h);
-                    float[][][][] in=new float[1][TILE][TILE][1],out=new float[1][TILE][TILE][1];
-                    final int halo=8,step=TILE-2*halo;
-                    int completed=0,total=((w+step-1)/step)*((h+step-1)/step);
+                    dst=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+                    ByteBuffer in=ByteBuffer.allocateDirect(tile*tile*4).order(ByteOrder.nativeOrder());
+                    ByteBuffer out=ByteBuffer.allocateDirect(tile*tile*4).order(ByteOrder.nativeOrder());
+                    int[] source=new int[tile*tile],output=new int[step*step];
+                    int completed=0;double absDelta=0;long changed=0;
                     for(int ty=0;ty<h;ty+=step)for(int tx=0;tx<w;tx+=step){
-                        for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
-                            int x=Math.max(0,Math.min(w-1,tx+i-halo)),yy=Math.max(0,Math.min(h-1,ty+j-halo));
-                            in[0][j][i][0]=y(src[yy*w+x])/255f;
+                        int sx=Math.max(0,tx-halo),sy=Math.max(0,ty-halo);
+                        int sw=Math.min(w-sx,tile),sh=Math.min(h-sy,tile);
+                        b.getPixels(source,0,sw,sx,sy,sw,sh);
+                        in.clear();out.clear();
+                        for(int j=0;j<tile;j++)for(int i=0;i<tile;i++){
+                            int x=Math.max(0,Math.min(sw-1,tx+i-halo-sx)),yy=Math.max(0,Math.min(sh-1,ty+j-halo-sy));
+                            in.putFloat(y(source[yy*sw+x])/255f);
                         }
-                        net.run(in,out);ImageSaver.progress(o,71+16*(++completed)/total);
-                        for(int j=0;j<step&&ty+j<h;j++)for(int i=0;i<step&&tx+i<w;i++){
-                            int k=(ty+j)*w+tx+i;
-                            float delta=(out[0][j+halo][i+halo][0]-in[0][j+halo][i+halo][0])*255f;
-                            dst[k]=shift(src[k],Float.isFinite(delta)?Math.max(-24,Math.min(24,delta*.85f)):0);
+                        in.rewind();net.run(in,out);
+                        int ow=Math.min(step,w-tx),oh=Math.min(step,h-ty);
+                        for(int j=0;j<oh;j++)for(int i=0;i<ow;i++){
+                            int color=source[(ty+j-sy)*sw+tx+i-sx],at=((j+halo)*tile+i+halo)*4;
+                            float delta=(out.getFloat(at)-in.getFloat(at))*255f;
+                            float corrected=Float.isFinite(delta)?Math.max(-24,Math.min(24,delta*.85f)):0;
+                            output[j*ow+i]=shift(color,corrected);absDelta+=Math.abs(corrected);if(Math.abs(corrected)>=.5f)changed++;
                         }
+                        dst.setPixels(output,0,ow,tx,ty,ow,oh);completed++;
+                        if(completed%8==0||completed==total)ImageSaver.progress(o,71+16*completed/total);
                     }
+                    o.neuralTiles=completed;o.neuralMs=android.os.SystemClock.elapsedRealtime()-started;
+                    o.neuralMean=(float)(absDelta/((long)w*h));o.neuralChanged=changed;
                     o.detailBackend=use?"NNAPI Pro (accelerator requested; actual TPU unverified)":"TFLite Pro CPU";
-                    return Bitmap.createBitmap(dst,w,h,Bitmap.Config.ARGB_8888);
+                    Bitmap result=dst;dst=null;return result;
                 }
-            }catch(Exception|LinkageError ignored){}finally{if(d!=null)d.close();}
+            }catch(Exception|LinkageError|OutOfMemoryError ex){
+                android.util.Log.w("AmpyCam2","Neural tile fallback "+(use?"NNAPI":"CPU"),ex);
+                o.neuralError=ex.getClass().getSimpleName();
+            }finally{if(dst!=null)dst.recycle();if(d!=null)d.close();}
         }
         return b;
     }

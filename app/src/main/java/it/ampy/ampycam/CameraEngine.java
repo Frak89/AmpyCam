@@ -87,6 +87,7 @@ public class CameraEngine {
     public static final class Shot {
         public final long id = System.nanoTime();
         public float frozenZoom = Float.NaN;
+        public volatile String cameraId="unknown",physicalId="unknown";
         public int flashStrength;
         public boolean flashBurst,sequential; public volatile boolean cancelled; public int nextIndex; public volatile int flashFired,flashReported; public Controls frozenControls;
         public final List<long[]> frames = new ArrayList<>(); // per frame: {expNs, iso} or {0, evOffsetIdx} for auto
@@ -136,16 +137,19 @@ public class CameraEngine {
     /* ------------------------------------------------------------------ open / close */
 
     public static String pickCamera(CameraManager cm, boolean front) throws CameraAccessException {
-        String fallback = null;
-        for (String id : cm.getCameraIdList()) {
-            CameraCharacteristics c = cm.getCameraCharacteristics(id);
-            Integer f = c.get(CameraCharacteristics.LENS_FACING);
-            if (f == null) continue;
-            boolean isFront = f == CameraCharacteristics.LENS_FACING_FRONT;
-            if (isFront == front) return id; // first one is the logical multi-camera on Pixels
-            if (fallback == null) fallback = id;
+        String best=null;double bestScore=-Double.MAX_VALUE;
+        for(String id:cm.getCameraIdList()){
+            CameraCharacteristics c=cm.getCameraCharacteristics(id);
+            Integer facing=c.get(CameraCharacteristics.LENS_FACING);
+            if(facing==null||facing!=(front?CameraCharacteristics.LENS_FACING_FRONT:CameraCharacteristics.LENS_FACING_BACK))continue;
+            double score=0;int[] caps=c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+            if(Build.VERSION.SDK_INT>=28&&caps!=null)for(int cap:caps)if(cap==CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA)score+=1000;
+            if(Build.VERSION.SDK_INT>=30){Range<Float> zr=c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);if(zr!=null&&zr.getLower()<.99f&&zr.getUpper()>1f)score+=100;}
+            float[] fl=c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);SizeF sensor=c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+            if(fl!=null&&sensor!=null&&sensor.getWidth()>0&&sensor.getHeight()>0){double distance=100;for(float focal:fl){double eq=43.27*focal/Math.hypot(sensor.getWidth(),sensor.getHeight());distance=Math.min(distance,Math.abs(eq-25));}score-=distance;}
+            if(score>bestScore){bestScore=score;best=id;}
         }
-        return fallback;
+        return best;
     }
 
     @SuppressLint("MissingPermission")
@@ -625,6 +629,8 @@ public class CameraEngine {
                     @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult res) {
                         if(s!=session)return;
                         Object[] tag=(Object[])r.getTag();Shot captured=(Shot)tag[0];
+                        captured.cameraId=info.id;
+                        if(Build.VERSION.SDK_INT>=28){String physical=res.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);if(physical!=null){if("unknown".equals(captured.physicalId))captured.physicalId=physical;else if(!captured.physicalId.equals(physical))captured.physicalId="mixed";}}
                         if(captured.flashBurst){Integer state=res.get(CaptureResult.FLASH_STATE);if(state!=null){captured.flashReported++;if(state==CaptureResult.FLASH_STATE_FIRED)captured.flashFired++;}}
                         Long ts = res.get(CaptureResult.SENSOR_TIMESTAMP);
                         if (ts != null) {
