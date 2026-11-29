@@ -237,6 +237,13 @@ final class LocalDetail {
                 Interpreter.Options opts=new Interpreter.Options().setNumThreads(3);
                 if(use){NnApiDelegate.Options nn=new NnApiDelegate.Options();nn.setUseNnapiCpu(false);d=new NnApiDelegate(nn);opts.addDelegate(d);}
                 try(Interpreter net=new Interpreter(model(c,batch==4?"detail_pro_batch4.tflite":"detail_pro.tflite"),opts)){
+                    int[] expectedShape={batch,NT,NT,1};
+                    if(!java.util.Arrays.equals(net.getInputTensor(0).shape(),expectedShape))
+                        net.resizeInput(0,expectedShape);
+                    net.allocateTensors();
+                    if(!java.util.Arrays.equals(net.getInputTensor(0).shape(),expectedShape)||!java.util.Arrays.equals(net.getOutputTensor(0).shape(),expectedShape))
+                        throw new IllegalStateException("Unexpected neural tensor shape");
+
                     dst=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
                     ByteBuffer in=ByteBuffer.allocateDirect(batch*NP*4).order(ByteOrder.nativeOrder());
                     ByteBuffer out=ByteBuffer.allocateDirect(batch*NP*4).order(ByteOrder.nativeOrder());
