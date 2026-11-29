@@ -104,8 +104,9 @@ final class MultiFrame {
     // Local sampled alignment field; smoothly interpolate neighboring blocks rather than hard seams.
     private static final class LocalField {
         final int cols,rows;final float[] dx,dy;final int block=192;int refined;
-        LocalField(int[] a,int[] b,int w,int h,int left,int top,int rw,int rh,double sx,double sy){
+        LocalField(int[] a,int[] b,int w,int h,int left,int top,int rw,int rh,double sx,double sy,boolean nativeReg,int threads){
             cols=(rw+block-1)/block+1;rows=(rh+block-1)/block+1;dx=new float[cols*rows];dy=new float[dx.length];
+            if(nativeReg&&NativeAafe.available){try{int n=NativeAafe.fieldNative(a,b,w,h,left,top,rw,rh,cols,rows,block,sx,sy,dx,dy,threads,FusionService::checkpoint);if(n>=0){refined=n;return;}}catch(LinkageError ex){android.util.Log.w("AmpyCam3","Native field unavailable",ex);}}
             for(int j=0;j<rows;j++)for(int i=0;i<cols;i++){
                 int k=j*cols+i,cx=left+Math.min(rw-1,i*block),cy=top+Math.min(rh-1,j*block);
                 double baseline=patchCost(a,b,w,h,cx,cy,sx,sy),best=baseline,bx=sx,by=sy;
@@ -213,12 +214,14 @@ final class MultiFrame {
             Bitmap b=decode(frames.get(k),originalZoom);try{
                 if(b.getWidth()!=w||b.getHeight()!=h)continue;
                 int[] src=new int[w*h];b.getPixels(src,0,w,0,0,w,h);int used=0;decodeMs+=android.os.SystemClock.elapsedRealtime()-stageStart;stageStart=android.os.SystemClock.elapsedRealtime();
-                double[] refined=refine(pixels,src,w,h,sx,sy);sx=refined[0];sy=refined[1];
+                double[] refined=null;
+                if(nativeAafe&&aafe&&NativeAafe.available){FusionService.checkpoint();try{refined=NativeAafe.refineNative(pixels,src,w,h,sx,sy);}catch(LinkageError ex){android.util.Log.w("AmpyCam3","Native refine unavailable",ex);}}
+                if(refined==null)refined=refine(pixels,src,w,h,sx,sy);sx=refined[0];sy=refined[1];
                 int tested=0,consistent=0;
                 int step=Math.max(1,Math.min(rw,rh)/64);
                 for(int j=0;j<rh;j+=step)for(int i=0;i<rw;i+=step){double x=i+left+sx,y=j+top+sy;if(x<0||x>=w-1||y<0||y>=h-1)continue;tested++;if(Math.abs(y(bilinear(src,w,x,y))-y(pixels[(j+top)*w+i+left]))<=24)consistent++;}
                 if(tested==0||consistent*2<tested)continue;
-                LocalField field=new LocalField(pixels,src,w,h,left,top,rw,rh,sx,sy);localAligned+=field.refined;
+                LocalField field=new LocalField(pixels,src,w,h,left,top,rw,rh,sx,sy,aafe&&nativeAafe,threads);localAligned+=field.refined;
                 registrationMs+=android.os.SystemClock.elapsedRealtime()-stageStart;stageStart=android.os.SystemClock.elapsedRealtime();
                 if(cache!=null){
                     int n=nativeAafe?NativeAafe.merge(cache,src,merged,weights,field.dx,field.dy,field.cols,field.rows,field.block,threads,FusionService::checkpoint):-1;

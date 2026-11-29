@@ -77,3 +77,6 @@ Independent package `it.ampy.ampycam3.nativeapp`, ARM64, separate DCIM/Downloads
 
 ## AmpyCam3 Native alpha 2 — Rust + ARM64 NEON
 Rust row accumulation with explicit NEON FADD assembly in RGB blending, strict floating point and unchanged AAFE algorithm. JNI ownership, cooperative cancellation and bounded C++ workers remain; Java and legacy switches remain. CI compares Java, C++ and Rust JNI outputs on host and SIMD blend against scalar under ARM64 QEMU. Real Tensor G2 timings are not yet measured. Existing Vulkan/LiteRT and capture queue unchanged. Debug signing only; no automatic release.
+
+## Native Alpha 3
+Rust subpixel refinement and parallel local motion field with the existing search and gradient cost; Java fallback retained for comparison. Static model specialization ignores delegate-created temporary tensor indices, and CI requires validated fixed batches 2/4/8/16. Failure logs include backend, attempted batch, exception message and LiteRT initialization/compilation/buffer phase. Native registration still requires device quality and timing validation; GPU availability is not guaranteed.

@@ -59,8 +59,13 @@ try:
     fixed.unlink(missing_ok=True)
     obj=schema.ModelT.InitFromObj(schema.Model.GetRootAsModel(source.read_bytes(),0))
     graph=obj.subgraphs[0]
+    # get_tensor_details can include delegate-created temporary tensors. Only
+    # indices from the serialized graph may be specialized.
     for td in many.get_tensor_details():
-        tensor=graph.tensors[int(td["index"])]
+        idx=int(td["index"])
+        if idx<0 or idx>=len(graph.tensors):
+            continue
+        tensor=graph.tensors[idx]
         if len(td["shape"]):
             tensor.shape=np.array(td["shape"],dtype=np.int32)
             tensor.shapeSignature=np.array(td["shape"],dtype=np.int32)
@@ -78,4 +83,5 @@ try:
     fixed.write_bytes(blob)
     print(f"CompiledModel static batch {size} asset verified on CPU",flush=True)
 except Exception as exc:
-    print(f"Optional static batch {size} unavailable: {exc}",flush=True)
+    print(f"Static batch {size} unavailable: {exc}",flush=True)
+    raise

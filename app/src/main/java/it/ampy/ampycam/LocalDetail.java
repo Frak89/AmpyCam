@@ -223,6 +223,7 @@ final class LocalDetail {
         }
         group.clear();
     }
+    private static String appendFailure(String old,String msg){String next=(old==null||old.equals("none")?"":old+" | ")+msg.replace(';',',').replace('\n',' ').replace('\r',' ');return next.length()>4000?next.substring(0,4000):next;}
     static Bitmap neural(Context c,Bitmap b,ImageSaver.Opts o) {
         final int w=b.getWidth(),h=b.getHeight(),total=((w+NS-1)/NS)*((h+NS-1)/NS);o.neuralTotal=total;
         int requested=Math.max(1,Math.min(16,o.requestedBatch));if(requested>=16)requested=16;else if(requested>=8)requested=8;else if(requested>=4)requested=4;else if(requested>=2)requested=2;else requested=1;
@@ -236,7 +237,7 @@ final class LocalDetail {
         for(int option:attempts){
             boolean use=option>0;int batch=Math.abs(option);
             String asset=RuntimeBridge.asset(batch);
-            if(batch>1){try(InputStream check=c.getAssets().open(asset)){}catch(java.io.IOException missing){continue;}}
+            if(batch>1){try(InputStream check=c.getAssets().open(asset)){}catch(java.io.IOException missing){o.neuralError=appendFailure(o.neuralError,RuntimeBridge.label(use)+" batch "+batch+": missing "+asset);continue;}}
             Bitmap dst=null;
             long started=android.os.SystemClock.elapsedRealtime();
             try{
@@ -264,7 +265,7 @@ final class LocalDetail {
             }catch(Exception|LinkageError|OutOfMemoryError ex){
                 if(ex instanceof FusionService.Cancelled)throw (FusionService.Cancelled)ex;
                 android.util.Log.w("AmpyCam2","Neural fallback "+RuntimeBridge.label(use)+" batch "+batch,ex);
-                o.neuralError=ex.getClass().getSimpleName();
+                o.neuralError=appendFailure(o.neuralError,RuntimeBridge.label(use)+" batch "+batch+": "+ex.getClass().getSimpleName()+": "+String.valueOf(ex.getMessage()));
             }finally{if(dst!=null)dst.recycle();}
         }
         return b;

@@ -125,3 +125,39 @@ extern "C" JNIEXPORT jint JNICALL Java_it_ampy_ampycam_NativeAafe_accumulate(
     }catch(...){fail(e,"Native AAFE worker failed");return -1;}
     return used;
 }
+
+
+#ifdef AMPY_RUST
+extern "C" void ampy_refine(const jint*,const jint*,int,int,double,double,double*);
+extern "C" int ampy_local_row(const jint*,const jint*,int,int,int,int,int,int,int,int,int,double,double,float*,float*);
+extern "C" JNIEXPORT jdoubleArray JNICALL Java_it_ampy_ampycam_NativeAafe_refineNative(
+    JNIEnv* e,jclass,jintArray a,jintArray b,jint w,jint h,jdouble x,jdouble y){
+    if(w<8||h<8||!a||!b||int64_t(w)*h>e->GetArrayLength(a)||int64_t(w)*h>e->GetArrayLength(b)||!std::isfinite(x)||!std::isfinite(y))return nullptr;
+    Array<jintArray,jint> ar(e,a),br(e,b);if(!ar.p||!br.p)return nullptr;
+    double out[2];ampy_refine(ar.p,br.p,w,h,x,y,out);
+    auto result=e->NewDoubleArray(2);if(result)e->SetDoubleArrayRegion(result,0,2,out);return result;
+}
+extern "C" JNIEXPORT jint JNICALL Java_it_ampy_ampycam_NativeAafe_fieldNative(
+    JNIEnv* e,jclass,jintArray a,jintArray b,jint w,jint h,jint left,jint top,jint rw,jint rh,
+    jint cols,jint rows,jint block,jdouble sx,jdouble sy,jfloatArray dx,jfloatArray dy,jint threads,jobject checkpoint){
+    if(!a||!b||!dx||!dy||!checkpoint||w<8||h<8||rw<1||rh<1||left<0||top<0||
+       int64_t(left)+rw>w||int64_t(top)+rh>h||block<1||cols!=(rw+block-1)/block+1||rows!=(rh+block-1)/block+1||
+       int64_t(w)*h>e->GetArrayLength(a)||int64_t(w)*h>e->GetArrayLength(b)||
+       int64_t(cols)*rows>e->GetArrayLength(dx)||int64_t(cols)*rows>e->GetArrayLength(dy)||!std::isfinite(sx)||!std::isfinite(sy))return -1;
+    auto cl=e->GetObjectClass(checkpoint);auto check=cl?e->GetMethodID(cl,"run","()V"):nullptr;if(!check)return -1;
+    Array<jintArray,jint> ar(e,a),br(e,b);Array<jfloatArray,jfloat> xr(e,dx,0),yr(e,dy,0);
+    if(!ar.p||!br.p||!xr.p||!yr.p)return -1;
+    threads=std::clamp(threads,1,6);int total=0;
+    try{
+        for(int from=0;from<rows;from+=threads){
+            e->CallVoidMethod(checkpoint,check);if(e->ExceptionCheck())return -1;
+            std::array<int,6> counts{};std::vector<std::thread> pool;pool.reserve(threads-1);
+            auto work=[&](int t){counts[t]=ampy_local_row(ar.p,br.p,w,h,left,top,rw,rh,cols,from+t,block,sx,sy,xr.p,yr.p);};
+            try{for(int t=1;t<threads&&from+t<rows;t++)pool.emplace_back(work,t);work(0);}
+            catch(...){for(auto& worker:pool)if(worker.joinable())worker.join();throw;}
+            for(auto& worker:pool)worker.join();for(int n:counts)total+=n;
+        }
+    }catch(...){fail(e,"Native registration failed");return -1;}
+    return total;
+}
+#endif

@@ -21,16 +21,19 @@ final class ModernDetail implements AutoCloseable {
     private final float[] values;
     ModernDetail(Context context,String asset,int count,boolean gpu)throws Exception{
         values=new float[count];
+        String stage="initialize";
         try{
             if(gpu){
                 LiteRtInitializationOptions options=LiteRtInitializationOptions.builder().setEnableGpu(true).build();
                 env=Tasks.await(LiteRt.initialize(context.getApplicationContext(),options),15,TimeUnit.SECONDS);
                 if(!env.getAvailableAccelerators().contains(Accelerator.GPU))throw new IllegalStateException("LiteRT GPU unavailable");
             }else env=Tasks.await(LiteRt.initialize(context.getApplicationContext()),15,TimeUnit.SECONDS);
+            stage="compile "+asset+" accelerators="+env.getAvailableAccelerators();
             model=CompiledModel.create(context.getAssets(),asset,new CompiledModel.Options(gpu?Accelerator.GPU:Accelerator.CPU),env);
+            stage="create buffers "+asset;
             inputs=model.createInputBuffers();outputs=model.createOutputBuffers();
             if(inputs.size()!=1||outputs.size()!=1)throw new IllegalStateException("Unexpected model buffers");
-        }catch(Exception|Error ex){close();throw ex;}
+        }catch(Exception ex){close();throw new IllegalStateException("LiteRT "+stage+": "+ex.getClass().getSimpleName()+": "+ex.getMessage(),ex);}catch(Error ex){close();throw ex;}
     }
     void run(ByteBuffer in,ByteBuffer out)throws Exception{
         in.rewind();for(int i=0;i<values.length;i++)values[i]=in.getFloat();

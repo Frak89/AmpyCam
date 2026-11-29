@@ -110,3 +110,64 @@ mod tests {
         }
     }
 }
+
+
+// Registration uses the exact original RGB interpolation and gradient costs.
+// Unlike accumulation, registration coordinates retain f64 until fractional
+// weights are converted to f32, matching Java's fineCost/patchCost.
+#[inline] unsafe fn reg_sample(a:*const i32,w:i32,x:f64,y:f64)->f32{
+    let ix=x as i32;let iy=y as i32;let k=iy*w+ix;
+    let fx=(x-ix as f64) as f32;let fy=(y-iy as f64) as f32;
+    lum(blend(blend(*a.add(k as usize),*a.add((k+1) as usize),fx),
+        blend(*a.add((k+w) as usize),*a.add((k+w+1) as usize),fx),fy))
+}
+#[inline] unsafe fn reg_cost(a:*const i32,b:*const i32,w:i32,h:i32,dx:f64,dy:f64,patch:Option<(i32,i32)>)->f64{
+    let (x0,x1,y0,y1,step)=if let Some((cx,cy))=patch {
+        (2.max(cx-36),(w-2).min(cx+37),2.max(cy-36),(h-2).min(cy+37),6)
+    }else{
+        let margin=dx.abs().max(dy.abs()).ceil() as i32+3;
+        (margin.max(w/5),(w-margin).min(w-w/5),margin.max(h/5),(h-margin).min(h-h/5),2.max(w.min(h)/100))
+    };
+    let mut err=0.0f64;let mut texture=0.0f64;let mut n=0;
+    for y in (y0..y1).step_by(step as usize){for x in (x0..x1).step_by(step as usize){
+        let xx=x as f64+dx;let yy=y as f64+dy;
+        if xx<2.0||yy<2.0||xx>=(w-2) as f64||yy>=(h-2) as f64{continue}
+        let k=(y*w+x) as usize;
+        let ax=lum(*a.add(k+1))-lum(*a.add(k-1));
+        let ay=lum(*a.add(k+w as usize))-lum(*a.add(k-w as usize));
+        let bx=reg_sample(b,w,xx+1.0,yy)-reg_sample(b,w,xx-1.0,yy);
+        let by=reg_sample(b,w,xx,yy+1.0)-reg_sample(b,w,xx,yy-1.0);
+        err+=if patch.is_some(){40.0f32.min((ax-bx).abs()+(ay-by).abs()) as f64}else{40.0f64.min((ax as f64-bx as f64).abs()+(ay as f64-by as f64).abs())};
+        texture+= (ax.abs()+ay.abs()) as f64;n+=1;
+    }}
+    if n==0||(patch.is_some()&&(n<16||texture/(n as f64)<4.0)){f64::INFINITY}else{err/(n as f64)}
+}
+#[no_mangle]
+pub unsafe extern "C" fn ampy_refine(a:*const i32,b:*const i32,w:i32,h:i32,x:f64,y:f64,out:*mut f64){
+    let mut bx=x;let mut by=y;let mut best=reg_cost(a,b,w,h,x,y,None);
+    for step in [2.0,1.0,0.5,0.25]{
+        let cx=bx;let cy=by;
+        for j in -2..=2{for i in -2..=2{
+            let xx=cx+i as f64*step;let yy=cy+j as f64*step;
+            let c=reg_cost(a,b,w,h,xx,yy,None);
+            if c<best-1e-6{best=c;bx=xx;by=yy;}
+        }}
+    }
+    *out=bx;*out.add(1)=by;
+}
+#[no_mangle]
+pub unsafe extern "C" fn ampy_local_row(a:*const i32,b:*const i32,w:i32,h:i32,left:i32,top:i32,rw:i32,rh:i32,cols:i32,row:i32,block:i32,sx:f64,sy:f64,dx:*mut f32,dy:*mut f32)->i32{
+    let mut refined=0;
+    for i in 0..cols{
+        let cx=left+(rw-1).min(i*block);let cy=top+(rh-1).min(row*block);
+        let baseline=reg_cost(a,b,w,h,sx,sy,Some((cx,cy)));
+        let mut best=baseline;let mut bx=sx;let mut by=sy;
+        for yy in [-0.5,0.0,0.5]{for xx in [-0.5,0.0,0.5]{
+            let c=reg_cost(a,b,w,h,sx+xx,sy+yy,Some((cx,cy)));
+            if c<best{best=c;bx=sx+xx;by=sy+yy;}
+        }}
+        if baseline.is_finite()&&best<baseline*0.92{refined+=1;}else{bx=sx;by=sy;}
+        let k=(row*cols+i) as usize;*dx.add(k)=bx as f32;*dy.add(k)=by as f32;
+    }
+    refined
+}

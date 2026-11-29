@@ -134,7 +134,7 @@ final class TileBenchmark {
         File temp=File.createTempFile("ampy_bench_",".zip",c.getCacheDir());
         long start=now();int done=0,planned=batches.length*4,failed=0;String stopped="complete";
         StringBuilder csv=new StringBuilder("requested_batch;actual_batch;quadrant;row;col;backend;tiles;total_tiles;skipped;protected;calls;neural_ms;invoke_ms;prep_ms;optical_ms;gpu_ms;compute_ms;heap_before;heap_after;battery_temp_before;battery_temp_after;thermal_before;thermal_after;edge_before;edge_after;luma_delta;luma_mae;luma_mse;fallback;status\n");
-        StringBuilder summary=new StringBuilder("AmpyCam3 Native 0.1 benchmark\nSame pre-neural Fusion raster for all tests. Raw quadrant placement; NO stitching, feathering or global uniformization.\n")
+        StringBuilder summary=new StringBuilder("AmpyCam3 Native Alpha 3 benchmark\nSame pre-neural Fusion raster for all tests. Raw quadrant placement; NO stitching, feathering or global uniformization.\n")
             .append("model=").append(Build.MODEL).append(" Android=").append(Build.VERSION.SDK_INT).append(" resolution=").append(w).append("x").append(h)
             .append(" zoom=").append(parent.requestedZoom).append(" ISO=").append(parent.sourceIso).append(" frames=").append(parent.fused).append("/").append(parent.receivedFrames).append("/").append(parent.requestedFrames)
             .append(" camera=").append(parent.cameraId).append(" physical=").append(parent.physicalId).append(" SR=").append(parent.drizzle)
