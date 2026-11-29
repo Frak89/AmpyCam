@@ -160,7 +160,7 @@ public class SettingsActivity extends Activity {
         toggle("debugEnabled","Abilita modalità debug","Produce file diagnostici separati; non altera gli originali.",false);
         toggle("debugBenchmark","Benchmark automatico al prossimo scatto Fusion","Stessa immagine, tutti i batch selezionati, quattro quadranti sequenziali e report ZIP.",false);
         choice("SUITE BENCHMARK",new String[]{"1 · 2 · 4 · 8 · 16","4 · 8 · 16","1 · 4","Solo batch selezionato"},p.i("debugSuite",0),i->p.put("debugSuite",i));
-        choice("BACKEND TEST",new String[]{"AUTO · NNAPI / CPU","Solo CPU","NNAPI richiesto (fallback CPU)"},p.i("debugBackend",0),i->p.put("debugBackend",i));
+        choice("BACKEND TEST",new String[]{"AUTO · LiteRT GPU / NNAPI / CPU","Solo CPU","NNAPI legacy (fallback CPU)"},p.i("debugBackend",0),i->p.put("debugBackend",i));
         toggle("debugCollage","Collage 2×2 senza stitching","Quadranti incollati senza feathering né uniformazione finale.",true);
         toggle("debugQuadrants","Salva quadranti interi separati","PNG senza perdita nel report ZIP; maggiore spazio.",false);
         toggle("debugBorders","Mostra linee griglia","Linee diagnostiche solo sul collage esportato.",false);

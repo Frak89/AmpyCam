@@ -64,3 +64,5 @@ Validated dynamic batch sizes 1/2/4/8/16. Runtime tries selected size first, the
 
 ## Beta 17
 Maximum Performance default, manual profile selection, bounded four-job capture/Fusion queue with private cache spill for subsequent captures, per-job cooperative pause/resume/cancel via notification or progress/Settings. Already published images remain. No override of Android thermal protection, no artificial thermal frame reduction in maximum mode; flash safety retained. No process-death recovery; pause/cancel checkpoints are between units of work, not instant native-call interruption.
+
+Modern LiteRT CompiledModel GPU/CPU via Play services 17.0.0 is tried first in AUTO, with explicit availability check and optional CPU-validated static batch assets. Legacy NNAPI stays selectable for Tensor G2 compatibility; TPU execution is unverified. Modern API runtime compatibility and performance require on-device validation. Maximum mode keeps workloads at severe thermal status but benchmark stops at critical; OS thermal management is always authoritative.

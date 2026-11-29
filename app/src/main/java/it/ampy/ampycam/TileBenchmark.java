@@ -98,7 +98,7 @@ final class TileBenchmark {
     private static String safe(String s){return s==null?"":s.replace('\n',' ').replace('\r',' ').replace(';',',');}
     private static String backend(ImageSaver.Opts o){
         if(o.neuralTiles==0)return "NO IA";
-        return o.detailBackend.startsWith("NNAPI")?"NNAPI*":o.detailBackend.startsWith("TFLite")?"CPU":"UNKNOWN";
+        return o.detailBackend.startsWith("LiteRT CompiledModel GPU")?"LiteRT GPU*":o.detailBackend.startsWith("LiteRT CompiledModel CPU")?"LiteRT CPU":o.detailBackend.startsWith("NNAPI")?"NNAPI*":o.detailBackend.startsWith("TFLite")?"CPU":"UNKNOWN";
     }
     private static ImageSaver.Opts options(ImageSaver.Opts parent,int batch){
         ImageSaver.Opts o=new ImageSaver.Opts();
@@ -152,13 +152,13 @@ final class TileBenchmark {
                     }finally{if(b!=source)b.recycle();}
                 }
                 outer:for(int requested:batches){FusionService.checkpoint();
-                    if(parent.performance!=2&&thermal(c)>=PowerManager.THERMAL_STATUS_SEVERE){stopped="thermal severe";break;}
+                    if(thermal(c)>=PowerManager.THERMAL_STATUS_CRITICAL||parent.performance!=2&&thermal(c)>=PowerManager.THERMAL_STATUS_SEVERE){stopped="thermal severe";break;}
                     long runStart=now(),computeSum=0,neuralSum=0,invokeSum=0,calls=0;
                     Bitmap collage=null;boolean complete=true;
                     try{
                         if(parent.debugCollage){try{collage=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);}catch(OutOfMemoryError ex){summary.append("B").append(requested).append(" collage unavailable: RAM\n");}}
                         for(int q=0;q<4;q++){
-                            FusionService.checkpoint();if(parent.performance!=2&&thermal(c)>=PowerManager.THERMAL_STATUS_SEVERE){stopped="thermal severe";complete=false;break;}
+                            FusionService.checkpoint();if(thermal(c)>=PowerManager.THERMAL_STATUS_CRITICAL||parent.performance!=2&&thermal(c)>=PowerManager.THERMAL_STATUS_SEVERE){stopped="thermal severe";complete=false;break;}
                             Rect core=cores[q];int overlap=Math.max(0,Math.min(96,parent.debugOverlap));
                             Rect ext=new Rect(Math.max(0,core.left-overlap),Math.max(0,core.top-overlap),Math.min(w,core.right+overlap),Math.min(h,core.bottom+overlap));
                             Bitmap input=null,out=null,baseCore=null,resultCore=null;

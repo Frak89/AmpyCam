@@ -49,3 +49,33 @@ for n in range(3):
 assert max_error<.003, f"Batch output differs: {max_error}"
 shutil.copyfile(source,target)
 print(f"PRO batch{size} equivalence PASS: {size*3} tiles; max abs error={max_error:.7f}; runtime resize verified",flush=True)
+
+# Optional static-shape variant for CompiledModel, which cannot resize inputs in
+# the same manner as Interpreter. Preserve weights; specialize inferred tensors.
+try:
+    import flatbuffers
+    from tensorflow.lite.python import schema_py_generated as schema
+    fixed=Path(f"app/src/main/assets/detail_pro_fixed{size}.tflite")
+    fixed.unlink(missing_ok=True)
+    obj=schema.ModelT.InitFromObj(schema.Model.GetRootAsModel(source.read_bytes(),0))
+    graph=obj.subgraphs[0]
+    for td in many.get_tensor_details():
+        tensor=graph.tensors[int(td["index"])]
+        if len(td["shape"]):
+            tensor.shape=np.array(td["shape"],dtype=np.int32)
+            tensor.shapeSignature=np.array(td["shape"],dtype=np.int32)
+    builder=flatbuffers.Builder(1024)
+    root=obj.Pack(builder)
+    builder.Finish(root,file_identifier=b"TFL3")
+    blob=bytes(builder.Output())
+    verify=tf.lite.Interpreter(model_content=blob,num_threads=2)
+    verify.allocate_tensors()
+    assert list(verify.get_input_details()[0]["shape"])==[size,128,128,1]
+    verify.set_tensor(verify.get_input_details()[0]["index"],batch)
+    verify.invoke()
+    check=verify.get_tensor(verify.get_output_details()[0]["index"])
+    assert np.isfinite(check).all() and np.max(np.abs(check-actual))<.003
+    fixed.write_bytes(blob)
+    print(f"CompiledModel static batch {size} asset verified on CPU",flush=True)
+except Exception as exc:
+    print(f"Optional static batch {size} unavailable: {exc}",flush=True)
