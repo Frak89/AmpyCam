@@ -153,7 +153,7 @@ public final class ImageSaver {
             cache=File.createTempFile("shot_",".jpg",c.getCacheDir());
             out=File.createTempFile("out_",".jpg",c.getCacheDir());
             try(FileOutputStream s=new FileOutputStream(cache)){s.write(jpeg);}
-            ExifInterface src=new ExifInterface(cache.getAbsolutePath());
+            ExifInterface src=new ExifInterface(cache.getAbsolutePath());o.sourceIso=src.getAttributeInt(ExifInterface.TAG_ISO_SPEED_RATINGS,o.sourceIso);
             int orientation=src.getAttributeInt(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL);
             if(bmp==null){bmp=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
                 if(bmp==null)throw new java.io.IOException("Decode");

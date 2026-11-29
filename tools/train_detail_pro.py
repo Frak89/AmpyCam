@@ -71,3 +71,20 @@ def psnr(a,b):
 baseline=psnr(test_lo,test_hi); restored=psnr(pred,test_hi)
 print(f'PRO held-out camera patches: PSNR {baseline:.3f} -> {restored:.3f} dB; params={net.count_params()} bytes={p.stat().st_size}')
 assert restored>baseline, 'Pro model did not improve held-out synthetic degradation'
+
+# Fixed batch-4 export avoids frequent delegate shape changes. Validate against batch-1.
+fixed4=tf.keras.Input(batch_shape=(4,128,128,1))
+export4=tf.keras.Model(fixed4,net(fixed4))
+export4.export('/tmp/ampy_detail_pro_batch4_saved')
+conv4=tf.lite.TFLiteConverter.from_saved_model('/tmp/ampy_detail_pro_batch4_saved')
+conv4.optimizations=[tf.lite.Optimize.DEFAULT]
+conv4.target_spec.supported_types=[tf.float16]
+p4=Path('app/src/main/assets/detail_pro_batch4.tflite');p4.write_bytes(conv4.convert())
+it4=tf.lite.Interpreter(model_path=str(p4));it4.allocate_tensors()
+batch=np.stack([np.pad(im,((32,32),(32,32),(0,0)),mode='edge') for im in test_lo[:4]])
+it4.set_tensor(it4.get_input_details()[0]['index'],batch);it4.invoke()
+result4=np.clip(it4.get_tensor(it4.get_output_details()[0]['index'])[:,32:96,32:96,:],0,1)
+assert np.isfinite(result4).all()
+error=float(np.max(np.abs(result4-pred[:4])))
+print(f'PRO batch4 equivalence max abs error={error:.7f}; bytes={p4.stat().st_size}')
+assert error<0.003, 'Batch4 output diverges from single inference'

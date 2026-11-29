@@ -56,3 +56,5 @@ Optional test watermark setting (default off): clean ORIG JPEG, star for success
 
 ## Beta 15
 Hybrid RAM/private-cache JPEG store (original bytes, bounded disk capacity and free-space guard), capture-stop and timing diagnostics. Optional/default-on zoom SR reconstructs larger central crops on a measured half-pixel lattice only with sufficient phase diversity, coverage and memory; feeds a bounded-size reconstructed raster into AI. The 50x test crop can qualify, but is not guaranteed. Native SR remains optional. Cache is removed after completion, not a durable recovery journal. Permanent signing still required for official updates.
+
+Beta 15 also exports and CI-checks a fixed batch-4 version of the Pro CNN against batch-1. Runtime fallback: NNAPI batch4, NNAPI single, CPU batch4, CPU single. Logs real inference calls and wall-clock invoke vs preparation; not a direct TPU counter. Optional/default-on luma-gated chroma denoising and bounded one-step inverse-blur approximation at high ISO/high zoom, still subject to the existing detail feedback. No claim of recovering absent optical detail. Real speed and quality require matched device tests.

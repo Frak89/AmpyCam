@@ -54,11 +54,15 @@ final class LocalDetail {
         }
         Bitmap restored=neural(c,work,o);
         Bitmap gpuReference=null;
-        if(gpuTask!=null){try{gpuReference=gpuTask.get();}catch(Exception ex){android.util.Log.w("AmpyCam2","GPU reference fallback",ex);}}
+        if(gpuTask!=null){try{gpuReference=gpuTask.get();o.gpuMode="parallel reference completed";}catch(Exception ex){android.util.Log.w("AmpyCam2","GPU reference fallback",ex);}}
         if(gpuReference!=null){
             Bitmap combined=combine(reference,restored,gpuReference);gpuReference.recycle();
             if(combined!=restored&&restored!=reference)restored.recycle();restored=combined;
             o.gpuMode="parallel reference";o.detailBackend+= " + Vulkan reference";
+        }
+        if(o.opticalRestore&&(o.requestedZoom>=5f||o.sourceIso>=800)){
+            long start=android.os.SystemClock.elapsedRealtime();Bitmap optical=OpticalRestore.apply(restored,o.sourceIso,o.requestedZoom);
+            if(optical!=restored&&restored!=reference)restored.recycle();restored=optical;o.opticalMs=android.os.SystemClock.elapsedRealtime()-start;
         }
         float restoredEdges=edgeEnergy(restored);
         if(restored!=reference&&o.detailBefore>0.1f&&restoredEdges<o.detailBefore*.94f){
@@ -76,7 +80,7 @@ final class LocalDetail {
             // Avoid a redundant interpolation pass at native size. The neural feedback is the final stage.
             if(o.neuralTiles>0){o.gpuMode="native detail preserved";return work;}
         }
-        Bitmap up=VulkanDetail.resize(c,work,tw,th);
+        long gpuStart=android.os.SystemClock.elapsedRealtime();Bitmap up=VulkanDetail.resize(c,work,tw,th);o.gpuMs=android.os.SystemClock.elapsedRealtime()-gpuStart;
         if(up!=null){
             if(up!=work)work.recycle();
             o.detailBackend=("none".equals(o.detailBackend)?"":o.detailBackend+" + ")+"Vulkan";o.gpuMode="upsample";
@@ -182,59 +186,77 @@ final class LocalDetail {
         }
         void close(){if(net!=null){net.close();net=null;}if(delegate!=null){delegate.close();delegate=null;}backend="CPU";}
     }
+    private static final int NT=128,NH=8,NS=NT-2*NH,NP=NT*NT;
+    private static final class NeuralTile {
+        int x,y,w,h;double texture;float[] input=new float[NP];int[] colors;
+        NeuralTile(Bitmap b,int x,int y){
+            this.x=x;this.y=y;int bw=b.getWidth(),bh=b.getHeight();w=Math.min(NS,bw-x);h=Math.min(NS,bh-y);
+            int sx=Math.max(0,x-NH),sy=Math.max(0,y-NH),sw=Math.min(bw-sx,NT),sh=Math.min(bh-sy,NT);
+            int[] source=new int[sw*sh];b.getPixels(source,0,sw,sx,sy,sw,sh);
+            colors=new int[w*h];
+            for(int j=0;j<NT;j++)for(int i=0;i<NT;i++){
+                int xx=Math.max(0,Math.min(sw-1,x+i-NH-sx)),yy=Math.max(0,Math.min(sh-1,y+j-NH-sy));
+                input[j*NT+i]=LocalDetail.y(source[yy*sw+xx])/255f;
+            }
+            for(int j=0;j<h;j++)System.arraycopy(source,(y+j-sy)*sw+x-sx,colors,j*w,w);
+            int n=0;for(int j=NH+2;j<NH+h-2;j+=4)for(int i=NH+2;i<NH+w-2;i+=4){int k=j*NT+i;texture+=(Math.abs(input[k+1]-input[k-1])+Math.abs(input[k+NT]-input[k-NT]))*127.5;n++;}
+            texture=n==0?5:texture/n;
+        }
+    }
+    private static final class BatchStats {int executed,skipped,protectedTiles;long calls,invokeNs,changed;double absDelta;}
+    private static void runTiles(Interpreter net,java.util.List<NeuralTile> group,int batch,ByteBuffer in,ByteBuffer out,Bitmap dst,BatchStats stats){
+        in.clear();out.clear();
+        for(int i=0;i<batch;i++){float[] tile=group.get(Math.min(i,group.size()-1)).input;for(float v:tile)in.putFloat(v);}
+        in.rewind();long start=System.nanoTime();net.run(in,out);stats.invokeNs+=System.nanoTime()-start;stats.calls++;
+        for(int n=0;n<group.size();n++){
+            NeuralTile t=group.get(n);int offset=n*NP;double before=0,after=0;
+            for(int j=NH+2;j<NH+t.h-2;j+=4)for(int i=NH+2;i<NH+t.w-2;i+=4){
+                int k=j*NT+i,q=offset+k;before+=Math.abs(t.input[k+1]-t.input[k-1])+Math.abs(t.input[k+NT]-t.input[k-NT]);
+                after+=Math.abs(out.getFloat((q+1)*4)-out.getFloat((q-1)*4))+Math.abs(out.getFloat((q+NT)*4)-out.getFloat((q-NT)*4));
+            }
+            float gain=t.texture>12?.38f:t.texture>5?.62f:.85f;
+            if(before>0&&after<before*.96){gain*=.30f;stats.protectedTiles++;}
+            for(int j=0;j<t.h;j++)for(int i=0;i<t.w;i++){
+                int k=(j+NH)*NT+i+NH;float delta=(out.getFloat((offset+k)*4)-t.input[k])*255;
+                float corrected=Float.isFinite(delta)?Math.max(-18,Math.min(18,delta*gain)):0;
+                int at=j*t.w+i;t.colors[at]=shift(t.colors[at],corrected);stats.absDelta+=Math.abs(corrected);if(Math.abs(corrected)>=.5f)stats.changed++;
+            }
+            dst.setPixels(t.colors,0,t.w,t.x,t.y,t.w,t.h);stats.executed++;
+        }
+        group.clear();
+    }
     private static Bitmap neural(Context c,Bitmap b,ImageSaver.Opts o) {
-        final int tile=128,halo=8,step=tile-2*halo;
-        final int w=b.getWidth(),h=b.getHeight(),total=((w+step-1)/step)*((h+step-1)/step);
-        o.neuralTotal=total;
-        for(int attempt=0;attempt<2;attempt++){
+        final int w=b.getWidth(),h=b.getHeight(),total=((w+NS-1)/NS)*((h+NS-1)/NS);o.neuralTotal=total;
+        // Prefer fixed batch-4 accelerator; then single accelerator, CPU batch-4 and CPU single.
+        for(int attempt=0;attempt<4;attempt++){
+            boolean use=attempt<2;int batch=attempt%2==0?4:1;
+            if(use&&Build.VERSION.SDK_INT<28)continue;
             NnApiDelegate d=null;Bitmap dst=null;
-            boolean use=attempt==0&&Build.VERSION.SDK_INT>=28;
-            if(attempt==0&&!use)continue;
             long started=android.os.SystemClock.elapsedRealtime();
             try{
                 Interpreter.Options opts=new Interpreter.Options().setNumThreads(3);
                 if(use){NnApiDelegate.Options nn=new NnApiDelegate.Options();nn.setUseNnapiCpu(false);d=new NnApiDelegate(nn);opts.addDelegate(d);}
-                try(Interpreter net=new Interpreter(model(c,"detail_pro.tflite"),opts)){
+                try(Interpreter net=new Interpreter(model(c,batch==4?"detail_pro_batch4.tflite":"detail_pro.tflite"),opts)){
                     dst=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
-                    ByteBuffer in=ByteBuffer.allocateDirect(tile*tile*4).order(ByteOrder.nativeOrder());
-                    ByteBuffer out=ByteBuffer.allocateDirect(tile*tile*4).order(ByteOrder.nativeOrder());
-                    int[] source=new int[tile*tile],output=new int[step*step];
-                    int completed=0,executed=0,skipped=0,protectedTiles=0;double absDelta=0;long changed=0;
-                    for(int ty=0;ty<h;ty+=step)for(int tx=0;tx<w;tx+=step){
-                        int sx=Math.max(0,tx-halo),sy=Math.max(0,ty-halo);
-                        int sw=Math.min(w-sx,tile),sh=Math.min(h-sy,tile);
-                        b.getPixels(source,0,sw,sx,sy,sw,sh);
-                        in.clear();out.clear();
-                        for(int j=0;j<tile;j++)for(int i=0;i<tile;i++){
-                            int x=Math.max(0,Math.min(sw-1,tx+i-halo-sx)),yy=Math.max(0,Math.min(sh-1,ty+j-halo-sy));
-                            in.putFloat(y(source[yy*sw+x])/255f);
-                        }
-                        int ow=Math.min(step,w-tx),oh=Math.min(step,h-ty);
-                        double texture=0;int samples=0;
-                        for(int j=halo+2;j<halo+oh-2;j+=4)for(int i=halo+2;i<halo+ow-2;i+=4){int k=(j*tile+i)*4;texture+=Math.abs(in.getFloat(k+4)-in.getFloat(k-4))*127.5+Math.abs(in.getFloat(k+tile*4)-in.getFloat(k-tile*4))*127.5;samples++;}
-                        texture/=Math.max(1,samples);
-                        boolean skip=o.neuralMode!=1&&samples>0&&(texture<.9||texture>24);
-                        in.rewind();if(!skip){net.run(in,out);executed++;}else skipped++;
-                        double before=0,after=0;
-                        if(!skip){for(int j=halo+2;j<halo+oh-2;j+=4)for(int i=halo+2;i<halo+ow-2;i+=4){int k=(j*tile+i)*4;before+=Math.abs(in.getFloat(k+4)-in.getFloat(k-4))+Math.abs(in.getFloat(k+tile*4)-in.getFloat(k-tile*4));after+=Math.abs(out.getFloat(k+4)-out.getFloat(k-4))+Math.abs(out.getFloat(k+tile*4)-out.getFloat(k-tile*4));}}
-                        float gain=texture>12?.38f:texture>5?.62f:.85f;
-                        if(before>0&&after<before*.96){gain*=.30f;protectedTiles++;}
-                        for(int j=0;j<oh;j++)for(int i=0;i<ow;i++){
-                            int color=source[(ty+j-sy)*sw+tx+i-sx],at=((j+halo)*tile+i+halo)*4;
-                            float delta=skip?0:(out.getFloat(at)-in.getFloat(at))*255f;
-                            float corrected=Float.isFinite(delta)?Math.max(-18,Math.min(18,delta*gain)):0;
-                            output[j*ow+i]=shift(color,corrected);absDelta+=Math.abs(corrected);if(Math.abs(corrected)>=.5f)changed++;
-                        }
-                        dst.setPixels(output,0,ow,tx,ty,ow,oh);completed++;
-                        if(completed%8==0||completed==total)ImageSaver.progress(o,71+16*completed/total);
+                    ByteBuffer in=ByteBuffer.allocateDirect(batch*NP*4).order(ByteOrder.nativeOrder());
+                    ByteBuffer out=ByteBuffer.allocateDirect(batch*NP*4).order(ByteOrder.nativeOrder());
+                    java.util.List<NeuralTile> group=new java.util.ArrayList<>(batch);BatchStats stats=new BatchStats();int completed=0;
+                    for(int ty=0;ty<h;ty+=NS)for(int tx=0;tx<w;tx+=NS){
+                        NeuralTile t=new NeuralTile(b,tx,ty);
+                        if(o.neuralMode!=1&&(t.texture<.9||t.texture>24)){dst.setPixels(t.colors,0,t.w,tx,ty,t.w,t.h);stats.skipped++;}
+                        else{group.add(t);if(group.size()==batch)runTiles(net,group,batch,in,out,dst,stats);}
+                        completed++;if(completed%8==0)ImageSaver.progress(o,71+16*(stats.executed+stats.skipped)/total);
                     }
-                    o.neuralTiles=executed;o.neuralSkipped=skipped;o.neuralProtected=protectedTiles;o.neuralMs=android.os.SystemClock.elapsedRealtime()-started;
-                    o.neuralMean=(float)(absDelta/((long)w*h));o.neuralChanged=changed;
-                    o.detailBackend=executed==0?"adaptive no neural tiles":use?"NNAPI Pro (accelerator requested; actual TPU unverified)":"TFLite Pro CPU";
+                    if(!group.isEmpty())runTiles(net,group,batch,in,out,dst,stats);
+                    ImageSaver.progress(o,87);
+                    o.neuralTiles=stats.executed;o.neuralSkipped=stats.skipped;o.neuralProtected=stats.protectedTiles;o.neuralMs=android.os.SystemClock.elapsedRealtime()-started;
+                    o.neuralMean=(float)(stats.absDelta/((long)w*h));o.neuralChanged=stats.changed;o.neuralBatch=batch;o.neuralCalls=stats.calls;
+                    o.neuralInvokeMs=stats.invokeNs/1_000_000L;o.neuralPrepMs=Math.max(0,o.neuralMs-o.neuralInvokeMs);
+                    o.detailBackend=stats.executed==0?"adaptive no neural tiles":use?"NNAPI Pro batch "+batch+" (accelerator requested; actual TPU unverified)":"TFLite Pro CPU batch "+batch;
                     Bitmap result=dst;dst=null;return result;
                 }
             }catch(Exception|LinkageError|OutOfMemoryError ex){
-                android.util.Log.w("AmpyCam2","Neural tile fallback "+(use?"NNAPI":"CPU"),ex);
+                android.util.Log.w("AmpyCam2","Neural fallback "+(use?"NNAPI":"CPU")+" batch "+batch,ex);
                 o.neuralError=ex.getClass().getSimpleName();
             }finally{if(dst!=null)dst.recycle();if(d!=null)d.close();}
         }
