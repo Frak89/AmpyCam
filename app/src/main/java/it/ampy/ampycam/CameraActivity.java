@@ -127,7 +127,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         if(fusionFaded)return;
         fusionBar.setVisibility(View.VISIBLE);fusionProgressText.setVisibility(View.VISIBLE);
         fusionBar.setProgress(status.percent);
-        fusionProgressText.setText("FUSION · "+status.percent+"% · "+status.stage);
+        fusionProgressText.setText("FUSION · "+status.percent+"% · "+status.stage+" · CODA "+FusionService.waiting()+" · TOCCA");
+        fusionProgressText.setOnClickListener(v->FusionService.showControls(this));fusionBar.setOnClickListener(v->FusionService.showControls(this));
         if(!status.busy&&status.percent==100&&status.result!=null&&status.result.uri!=null){
             fusionFaded=true;final long completed=status.id;
             fusionBar.animate().alpha(0f).setStartDelay(1100).setDuration(650).withEndAction(()->{if(fusionFadeId==completed)fusionBar.setVisibility(View.GONE);}).start();
@@ -1209,7 +1210,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
     boolean safeForUpdate(){return !fusionBusy&&!FusionService.isBusy()&&videoOut==null&&!eng.isRecording()&&!burstHeld&&intervalLeft<=0&&!fx.busy();}
     private void takePicture(boolean withFx) {
         if (info == null) return;
-        if (fusionBusy||FusionService.isBusy()) { hud.showToast("FUSION IN CORSO · BACKGROUND"); return; }
+        if (fusionBusy) { hud.showToast("ACQUISIZIONE IN CORSO"); return; } if(!FusionService.hasSpace()){hud.showToast("CODA PIENA · ATTENDI O ANNULLA");return;}
         CameraEngine.Shot shot = new CameraEngine.Shot();
         shot.orientation = jpegOrientation();
         shot.jpegQ = Math.max(1,Math.min(100,st.jpegQ));
@@ -1252,7 +1253,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             shot.frames.add(new long[]{0, 0});
         }
         ImageSaver.Opts o = new ImageSaver.Opts();
-        o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = shot.jpegQ; o.losslessMaster=pr.b("losslessMaster",false);o.testWatermark=pr.b("testWatermark",false);o.neuralMode=pr.i("neuralMode",0);o.fullSr=pr.b("fullSr",false);o.zoomSr=pr.b("zoomSr",true);o.opticalRestore=pr.b("opticalRestore",true);o.requestedBatch=pr.i("requestedBatch",4);o.debugEnabled=pr.b("debugEnabled",false);o.debugCollage=pr.b("debugCollage",true);o.debugQuadrants=pr.b("debugQuadrants",false);o.debugBorders=pr.b("debugBorders",false);o.debugLabels=pr.b("debugLabels",true);o.debugOverlap=pr.i("debugOverlap",0);o.debugBenchmark=pr.b("debugBenchmark",false);o.debugSuite=pr.i("debugSuite",0);o.debugFull=pr.b("debugFull",false);o.debugNeural=pr.b("debugNeural",true);o.debugProtection=pr.b("debugProtection",true);o.debugFeedback=pr.b("debugFeedback",true);o.debugVulkan=pr.b("debugVulkan",true);o.debugOptical=pr.b("debugOptical",true);o.debugBackend=pr.i("debugBackend",0); o.dial = CamState.DIAL[d];
+        o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = shot.jpegQ; o.losslessMaster=pr.b("losslessMaster",false);o.testWatermark=pr.b("testWatermark",false);o.neuralMode=pr.i("neuralMode",0);o.fullSr=pr.b("fullSr",false);o.zoomSr=pr.b("zoomSr",true);o.opticalRestore=pr.b("opticalRestore",true);o.requestedBatch=pr.i("requestedBatch",4);o.performance=pr.i("performance",2);o.aiBackend=pr.i("aiBackend",0);o.debugEnabled=pr.b("debugEnabled",false);o.debugCollage=pr.b("debugCollage",true);o.debugQuadrants=pr.b("debugQuadrants",false);o.debugBorders=pr.b("debugBorders",false);o.debugLabels=pr.b("debugLabels",true);o.debugOverlap=pr.i("debugOverlap",0);o.debugBenchmark=pr.b("debugBenchmark",false);o.debugSuite=pr.i("debugSuite",0);o.debugFull=pr.b("debugFull",false);o.debugNeural=pr.b("debugNeural",true);o.debugProtection=pr.b("debugProtection",true);o.debugFeedback=pr.b("debugFeedback",true);o.debugVulkan=pr.b("debugVulkan",true);o.debugOptical=pr.b("debugOptical",true);o.debugBackend=pr.i("debugBackend",0); o.dial = CamState.DIAL[d];
         o.portrait = st.mode == CamState.M_PORTRAIT; o.blur = st.portraitBlur;
         o.mirror = info.front && pr.b("mirrorFront", true);
         o.extraZoom = extraZoom(); o.requestedZoom = zoom; o.enhance = zoom >= 5f;
@@ -1261,11 +1262,11 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         if (!shot.yuv && !shot.raw && (!shot.precapture||shot.flashBurst) && shot.frames.size()==1 && st.drive==0) {
             int n=shot.flashBurst?2:zoom>=100f?12:zoom>=20f?10:zoom>=5f?8:baseIso>=1200?10:baseIso>=400?8:5;
             android.os.PowerManager thermal=(android.os.PowerManager)getSystemService(POWER_SERVICE);
-            if(!shot.flashBurst&&Build.VERSION.SDK_INT>=29&&thermal!=null&&thermal.getCurrentThermalStatus()>=android.os.PowerManager.THERMAL_STATUS_MODERATE)n=Math.min(n,4);
+            if(!shot.flashBurst&&o.performance!=2&&Build.VERSION.SDK_INT>=29&&thermal!=null&&thermal.getCurrentThermalStatus()>=android.os.PowerManager.THERMAL_STATUS_MODERATE)n=Math.min(n,4);
             shot.sequential=true;
             long[] exp=shot.frames.get(0);
             for(int i=1;i<n;i++)shot.frames.add(exp.clone());
-            shot.meta.put("fusion",new MultiFrame.Batch(getApplicationContext(),n,Math.min(64L*1024*1024,Math.max(16L*1024*1024,Runtime.getRuntime().maxMemory()/8))));
+            shot.meta.put("fusion",new MultiFrame.Batch(getApplicationContext(),n,FusionService.isBusy()?0L:Math.min(64L*1024*1024,Math.max(16L*1024*1024,Runtime.getRuntime().maxMemory()/8))));
             if(o.debugEnabled&&o.debugBenchmark)pr.put("debugBenchmark",false); // arm once per eligible Fusion capture
             fusionBusy=true; activeFusion=shot; fusionReport=(shot.flashBurst?"FLASH BURST ":"FUSION ")+"0/"+n;
             FusionService.begin(this,shot.id,n);updateFusionProgress();

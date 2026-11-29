@@ -239,7 +239,7 @@ final class LocalDetail {
             NnApiDelegate d=null;Bitmap dst=null;
             long started=android.os.SystemClock.elapsedRealtime();
             try{
-                Interpreter.Options opts=new Interpreter.Options().setNumThreads(3);
+                Interpreter.Options opts=new Interpreter.Options().setNumThreads(o.performance==2?Math.min(6,Runtime.getRuntime().availableProcessors()):o.performance==1?3:2);
                 if(use){NnApiDelegate.Options nn=new NnApiDelegate.Options();nn.setUseNnapiCpu(false);d=new NnApiDelegate(nn);opts.addDelegate(d);}
                 try(Interpreter net=new Interpreter(model(c,asset),opts)){
                     int[] expectedShape={batch,NT,NT,1};
@@ -253,7 +253,7 @@ final class LocalDetail {
                     ByteBuffer in=ByteBuffer.allocateDirect(batch*NP*4).order(ByteOrder.nativeOrder());
                     ByteBuffer out=ByteBuffer.allocateDirect(batch*NP*4).order(ByteOrder.nativeOrder());
                     java.util.List<NeuralTile> group=new java.util.ArrayList<>(batch);BatchStats stats=new BatchStats();stats.protection=o.debugProtection;int completed=0;
-                    for(int ty=0;ty<h;ty+=NS)for(int tx=0;tx<w;tx+=NS){
+                    for(int ty=0;ty<h;ty+=NS)for(int tx=0;tx<w;tx+=NS){FusionService.checkpoint();
                         NeuralTile t=new NeuralTile(b,tx,ty);
                         if(o.neuralMode!=1&&(t.texture<.9||t.texture>24)){dst.setPixels(t.colors,0,t.w,tx,ty,t.w,t.h);stats.skipped++;}
                         else{group.add(t);if(group.size()==batch)runTiles(net,group,batch,in,out,dst,stats);}
@@ -268,6 +268,7 @@ final class LocalDetail {
                     Bitmap result=dst;dst=null;return result;
                 }
             }catch(Exception|LinkageError|OutOfMemoryError ex){
+                if(ex instanceof FusionService.Cancelled)throw (FusionService.Cancelled)ex;
                 android.util.Log.w("AmpyCam2","Neural fallback "+(use?"NNAPI":"CPU")+" batch "+batch,ex);
                 o.neuralError=ex.getClass().getSimpleName();
             }finally{if(dst!=null)dst.recycle();if(d!=null)d.close();}

@@ -150,6 +150,10 @@ public class SettingsActivity extends Activity {
         toggle("mirrorFront", "Specchia le foto della fotocamera frontale", null, true);
         toggle("faces", "Rilevamento volti (AF + Ritratto)", null, true);
 
+        section("PERFORMANCE");
+        choice("PROFILO",new String[]{"ENERGY SAVER","BALANCED","MAXIMUM PERFORMANCE · default"},p.i("performance",2),i->p.put("performance",i));
+        choice("MOTORE IA",new String[]{"AUTO · LiteRT GPU / fallback","LiteRT CPU","NNAPI legacy"},p.i("aiBackend",0),i->p.put("aiBackend",i));
+        LinearLayout job=card();job.addView(text("CODA FUSION · PAUSA / RIPRENDI / ANNULLA",13,th.accent,true));job.setOnClickListener(v->FusionService.showControls(this));
         section("DEBUG / BENCHMARK · TILE ENGINE");
         int[] bs={1,2,4,8,16};int bi=2;for(int i=0;i<bs.length;i++)if(bs[i]==p.i("requestedBatch",4))bi=i;
         choice("BATCH NEURALE",new String[]{"1","2","4","8","16"},bi,i->p.put("requestedBatch",bs[i]));

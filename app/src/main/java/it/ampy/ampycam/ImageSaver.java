@@ -50,11 +50,11 @@ public final class ImageSaver {
         public String style = "standard"; public float aspect = 4 / 3f; public int quality = 95;
         public boolean portrait; public RectF subject; public int blur = 60; public String model = "AmpyCam";
         public String lens = ""; public String dial = "P"; public boolean mirror;
-        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst, losslessMaster, fullSr, testWatermark,zoomSr,opticalRestore; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none",neuralError="none",cameraId="unknown",physicalId="unknown",fullSrStatus="off"; public int fused=1,neuralTiles,neuralTotal,storedFrames,localAligned; public long neuralMs,neuralChanged; public float neuralMean,phaseDiversity,detailBefore,detailAfter; public int neuralMode,neuralSkipped,neuralProtected; public String qualityDecision="none",gpuMode="none",watermark="none",captureStop="unknown",zoomSrStatus="off"; public int diskFrames,sourceIso; public long bufferBytes,spillMs,mergeMs,srMs,neuralInvokeMs,neuralPrepMs,gpuMs,opticalMs,neuralCalls; public int neuralBatch,requestedBatch=4,debugOverlap,debugSuite=0; public boolean debugEnabled,debugCollage,debugQuadrants,debugBorders,debugLabels,debugBenchmark,debugFull,debugNeural=true,debugProtection=true,debugFeedback=true,debugVulkan=true,debugOptical=true; public int debugBackend; public String debugReport="off";
+        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst, losslessMaster, fullSr, testWatermark,zoomSr,opticalRestore; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none",neuralError="none",cameraId="unknown",physicalId="unknown",fullSrStatus="off"; public int fused=1,neuralTiles,neuralTotal,storedFrames,localAligned; public long neuralMs,neuralChanged; public float neuralMean,phaseDiversity,detailBefore,detailAfter; public int neuralMode,neuralSkipped,neuralProtected; public String qualityDecision="none",gpuMode="none",watermark="none",captureStop="unknown",zoomSrStatus="off"; public int diskFrames,sourceIso; public long bufferBytes,spillMs,mergeMs,srMs,neuralInvokeMs,neuralPrepMs,gpuMs,opticalMs,neuralCalls; public int performance=2,aiBackend=0; public int neuralBatch,requestedBatch=4,debugOverlap,debugSuite=0; public boolean debugEnabled,debugCollage,debugQuadrants,debugBorders,debugLabels,debugBenchmark,debugFull,debugNeural=true,debugProtection=true,debugFeedback=true,debugVulkan=true,debugOptical=true; public int debugBackend; public String debugReport="off";
     }
 
     private ImageSaver() { }
-    static void progress(Opts o,int value){if(o.progress!=null)o.progress.accept(value);}
+    static void progress(Opts o,int value){FusionService.checkpoint();if(o.progress!=null)o.progress.accept(value);}
 
     public static String name(int n, String ext) { return String.format(Locale.US, "IMG_%04d.%s", n, ext); }
 
@@ -119,7 +119,7 @@ public final class ImageSaver {
                         float scale=Math.min(1f,Math.max(3072f,Math.max(bmp.getWidth(),bmp.getHeight()))/Math.max(rebuilt.getWidth(),rebuilt.getHeight()));
                         Bitmap work=Bitmap.createScaledBitmap(rebuilt,Math.max(1,Math.round(rebuilt.getWidth()*scale)),Math.max(1,Math.round(rebuilt.getHeight()*scale)),true);
                         if(work!=rebuilt)rebuilt.recycle();rebuilt=null;bmp.recycle();bmp=work;o.drizzle=true;o.coverage=sr.coverage;o.zoomSrStatus="reconstructed before AI";}
-                }catch(Exception|OutOfMemoryError ex){o.zoomSrStatus="fallback "+ex.getClass().getSimpleName();Log.w(TAG,"Zoom SR fallback",ex);}finally{if(rebuilt!=null&&!rebuilt.isRecycled())rebuilt.recycle();o.srMs=android.os.SystemClock.elapsedRealtime()-srStart;}
+                }catch(Exception|OutOfMemoryError ex){if(ex instanceof FusionService.Cancelled)throw (FusionService.Cancelled)ex;o.zoomSrStatus="fallback "+ex.getClass().getSimpleName();Log.w(TAG,"Zoom SR fallback",ex);}finally{if(rebuilt!=null&&!rebuilt.isRecycled())rebuilt.recycle();o.srMs=android.os.SystemClock.elapsedRealtime()-srStart;}
             }
             fused.samples.clear();
             // Reuse the in-memory fusion raster: no JPEG decode/recompression before enhancement.
@@ -127,6 +127,7 @@ public final class ImageSaver {
             Bitmap prepared=bmp;bmp=null;
             return enhanced(c,fused.reference,prepared,o,fileNo,baseline);
         }catch(Exception|OutOfMemoryError e){
+            if(e instanceof FusionService.Cancelled)throw (FusionService.Cancelled)e;
             Log.e(TAG,"Fusion fallback",e);
             Result safe=baseline!=null?baseline:batch.original;
             if(safe==null||safe.uri==null)throw new java.io.IOException("Nessuna immagine pubblicata",e);
@@ -144,7 +145,7 @@ public final class ImageSaver {
             try{ExifInterface e=new ExifInterface(tmp.getAbsolutePath());copyExif(source,e);e.setAttribute(ExifInterface.TAG_ORIENTATION,source.getAttribute(ExifInterface.TAG_ORIENTATION)==null?"1":source.getAttribute(ExifInterface.TAG_ORIENTATION));e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION,"AmpyCam2 experimental full-frame 2x measured sample reconstruction; coverage="+result.coverage+"; frames="+fused.count+"; no neural restoration");e.saveAttributes();}catch(Exception ex){Log.w(TAG,"SR EXIF",ex);}
             insert(c,tmp,"SR2X_"+name(fileNo,"JPG"),"image/jpeg",true);
             return "saved "+sr.getWidth()+"x"+sr.getHeight()+" coverage="+result.coverage;
-        }catch(Exception|OutOfMemoryError ex){Log.w(TAG,"Optional full-frame SR skipped",ex);return "fallback "+ex.getClass().getSimpleName();}
+        }catch(Exception|OutOfMemoryError ex){if(ex instanceof FusionService.Cancelled)throw (FusionService.Cancelled)ex;Log.w(TAG,"Optional full-frame SR skipped",ex);return "fallback "+ex.getClass().getSimpleName();}
         finally{if(sr!=null)sr.recycle();if(tmp!=null)tmp.delete();}
     }
     private static Result enhanced(Context c,byte[] jpeg,Bitmap supplied,Opts o,int fileNo,Result original){
@@ -161,7 +162,7 @@ public final class ImageSaver {
                 if(Math.abs(Math.max(bmp.getWidth(),bmp.getHeight())/(float)Math.min(bmp.getWidth(),bmp.getHeight())-o.aspect)>.02f)bmp=crop(bmp,o.aspect);
             }
             if(o.debugEnabled&&(o.debugBenchmark||o.debugCollage||o.debugQuadrants)&&o.fused>=2){
-                try{o.debugReport=TileBenchmark.run(c,bmp,o,fileNo);}catch(Exception|OutOfMemoryError ex){o.debugReport="failed "+ex.getClass().getSimpleName();Log.w(TAG,"Benchmark optional",ex);}
+                try{o.debugReport=TileBenchmark.run(c,bmp,o,fileNo);}catch(Exception|OutOfMemoryError ex){if(ex instanceof FusionService.Cancelled)throw (FusionService.Cancelled)ex;o.debugReport="failed "+ex.getClass().getSimpleName();Log.w(TAG,"Benchmark optional",ex);}
             }
             if(o.enhance||o.extraZoom>1.001f||o.fused>1){
                 // Diagnostic switches are local to the benchmark; ordinary output remains protected.
@@ -194,6 +195,7 @@ public final class ImageSaver {
             try{r.thumb=thumb(out.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
             return r;
         }catch(Exception|OutOfMemoryError ex){
+            if(ex instanceof FusionService.Cancelled)throw (FusionService.Cancelled)ex;
             Log.e(TAG,"Enhancement fallback",ex);original.status=(o.requestedFrames>1?"BASE SALVA":"ORIGINALE SALVO")+" · AI/GPU "+ex.getClass().getSimpleName();return original;
         }finally{if(bmp!=null&&!bmp.isRecycled())bmp.recycle();if(cache!=null)cache.delete();if(out!=null)out.delete();}
     }

@@ -148,7 +148,7 @@ final class MultiFrame {
             if(Math.abs(sx-Math.rint(sx))>.18||Math.abs(sy-Math.rint(sy))>.18)diverse=true;
             int x0=Math.max(0,(int)Math.floor(left+sx)-1),x1=Math.min(w-1,(int)Math.ceil(left+cw+sx));
             int y0=Math.max(0,(int)Math.floor(top+sy)-1),y1=Math.min(h-1,(int)Math.ceil(top+ch+sy));
-            for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
+            for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){if(x==x0&&(y&31)==0)FusionService.checkpoint();
                 double rx=x-sx,ry=y-sy;
                 if(rx<0||ry<0||rx>=w-1||ry>=h-1)continue;
                 int c=src[y*w+x],a=bilinear(ref,w,rx,ry);float diff=Math.abs(MultiFrame.y(c)-MultiFrame.y(a));
@@ -213,7 +213,7 @@ final class MultiFrame {
                 for(int j=0;j<rh;j+=step)for(int i=0;i<rw;i+=step){double x=i+left+sx,y=j+top+sy;if(x<0||x>=w-1||y<0||y>=h-1)continue;tested++;if(Math.abs(y(bilinear(src,w,x,y))-y(pixels[(j+top)*w+i+left]))<=24)consistent++;}
                 if(tested==0||consistent*2<tested)continue;
                 LocalField field=new LocalField(pixels,src,w,h,left,top,rw,rh,sx,sy);localAligned+=field.refined;
-                for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){
+                for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){if(i==0&&(j&31)==0)FusionService.checkpoint();
                     double x=i+left+field.x(i,j),y=j+top+field.y(i,j);
                     if(x<0||x>=w-1||y<0||y>=h-1)continue;
                     int c=bilinear(src,w,x,y),at=(j+top)*w+i+left,refc=pixels[at],q=j*rw+i;

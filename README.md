@@ -61,3 +61,6 @@ Beta 15 also exports and CI-checks a fixed batch-4 version of the Pro CNN agains
 
 ## Beta 16
 Validated dynamic batch sizes 1/2/4/8/16. Runtime tries selected size first, then smaller sizes with NNAPI/CPU fallback. Debug benchmark uses one frozen Fusion raster, four independent sequential quadrants, optional context overlap, no final stitching/feathering. Matrix labels [row,column] in row-major order. Benchmark ZIP includes per-quadrant logs, summary, labeled detail crops and optional full quadrants/collage. Benchmark controls affect only the diagnostic path; the usual image is still produced. Timings are device wall-clock, not TPU counters. Original remains unchanged. Experimental features require device testing.
+
+## Beta 17
+Maximum Performance default, manual profile selection, bounded four-job capture/Fusion queue with private cache spill for subsequent captures, per-job cooperative pause/resume/cancel via notification or progress/Settings. Already published images remain. No override of Android thermal protection, no artificial thermal frame reduction in maximum mode; flash safety retained. No process-death recovery; pause/cancel checkpoints are between units of work, not instant native-call interruption.

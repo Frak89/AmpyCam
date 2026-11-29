@@ -47,7 +47,7 @@ final class FullFrameSR {
                 readers.add(d);
             }
             output=Bitmap.createBitmap(ow,oh,Bitmap.Config.ARGB_8888);
-            for(int y0=0;y0<oh;y0+=stripe){
+            for(int y0=0;y0<oh;y0+=stripe){FusionService.checkpoint();
                 int rows=Math.min(stripe,oh-y0),n=ow*rows;
                 float[] red=new float[n],green=new float[n],blue=new float[n],weight=new float[n];
                 int refTop=Math.max(0,top+y0/2-2),refBottom=Math.min(h,top+(y0+rows+1)/2+3);

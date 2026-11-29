@@ -104,7 +104,7 @@ final class TileBenchmark {
         ImageSaver.Opts o=new ImageSaver.Opts();
         o.requestedBatch=batch;o.neuralMode=parent.debugFull?1:parent.neuralMode;
         o.debugNeural=parent.debugNeural;o.debugProtection=parent.debugProtection;o.debugBackend=parent.debugBackend;
-        o.sourceIso=parent.sourceIso;o.requestedZoom=parent.requestedZoom;
+        o.sourceIso=parent.sourceIso;o.requestedZoom=parent.requestedZoom;o.performance=parent.performance;o.aiBackend=parent.aiBackend;
         return o;
     }
     private static Uri publishZip(Context c,File file,String name)throws Exception{
@@ -151,14 +151,14 @@ final class TileBenchmark {
                         detailPng(zip,"reference/"+key(q)+".png",b,crops[q],label,"REF · Fusion",parent.debugLabels);
                     }finally{if(b!=source)b.recycle();}
                 }
-                outer:for(int requested:batches){
-                    if(thermal(c)>=PowerManager.THERMAL_STATUS_SEVERE){stopped="thermal severe";break;}
+                outer:for(int requested:batches){FusionService.checkpoint();
+                    if(parent.performance!=2&&thermal(c)>=PowerManager.THERMAL_STATUS_SEVERE){stopped="thermal severe";break;}
                     long runStart=now(),computeSum=0,neuralSum=0,invokeSum=0,calls=0;
                     Bitmap collage=null;boolean complete=true;
                     try{
                         if(parent.debugCollage){try{collage=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);}catch(OutOfMemoryError ex){summary.append("B").append(requested).append(" collage unavailable: RAM\n");}}
                         for(int q=0;q<4;q++){
-                            if(thermal(c)>=PowerManager.THERMAL_STATUS_SEVERE){stopped="thermal severe";complete=false;break;}
+                            FusionService.checkpoint();if(parent.performance!=2&&thermal(c)>=PowerManager.THERMAL_STATUS_SEVERE){stopped="thermal severe";complete=false;break;}
                             Rect core=cores[q];int overlap=Math.max(0,Math.min(96,parent.debugOverlap));
                             Rect ext=new Rect(Math.max(0,core.left-overlap),Math.max(0,core.top-overlap),Math.min(w,core.right+overlap),Math.min(h,core.bottom+overlap));
                             Bitmap input=null,out=null,baseCore=null,resultCore=null;
@@ -193,6 +193,7 @@ final class TileBenchmark {
                                 zipText(zip,prefix+".txt","matrix="+first+"\nrequested batch="+requested+"\nactual batch="+o.neuralBatch+"\nbackend="+o.detailBackend+"\nGPU="+o.gpuMode+"\nfeedback="+o.qualityDecision+"\ncore="+core+"\ncontext="+ext+"\ndetail relative to core="+crops[q]+"\n"+csv.substring(0,csv.indexOf("\n")+1)+row);
                                 computeSum+=compute;neuralSum+=o.neuralMs;invokeSum+=o.neuralInvokeMs;calls+=o.neuralCalls;
                             }catch(Exception|OutOfMemoryError ex){
+                                if(ex instanceof FusionService.Cancelled)throw (FusionService.Cancelled)ex;
                                 complete=false;failed++;status="error "+ex.getClass().getSimpleName();summary.append("B").append(requested).append(" ").append(matrix(q)).append(" ").append(status).append('\n');
                                 zipText(zip,prefix+".txt","matrix="+matrix(q)+"\nrequested batch="+requested+"\n"+status+"\n"+safe(ex.getMessage())+"\n");
                                 Log.w(TAG,"Benchmark quadrant",ex);

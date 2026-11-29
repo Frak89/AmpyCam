@@ -16,7 +16,7 @@ final class OpticalRestore {
             src.getPixels(a,0,w,0,0,w,1);src.getPixels(b,0,w,0,1,w,1);dst.setPixels(a,0,w,0,0,w,1);
             float strength=iso>=1600?.16f:iso>=800?.22f:.30f;
             float chroma=iso>=800?.36f:.16f;
-            for(int j=1;j<h-1;j++){
+            for(int j=1;j<h-1;j++){if((j&31)==0)FusionService.checkpoint();
                 src.getPixels(c,0,w,0,j+1,w,1);o[0]=b[0];o[w-1]=b[w-1];
                 for(int i=1;i<w-1;i++){
                     int center=b[i];float l=y(center),l1=y(a[i]),l2=y(c[i]),l3=y(b[i-1]),l4=y(b[i+1]);
@@ -35,7 +35,7 @@ final class OpticalRestore {
                 dst.setPixels(o,0,w,0,j,w,1);int[] swap=a;a=b;b=c;c=swap;
             }
             dst.setPixels(b,0,w,0,h-1,w,1);Bitmap result=dst;dst=null;return result;
-        }catch(RuntimeException|OutOfMemoryError e){android.util.Log.w("AmpyCam2","Optical restore fallback",e);return src;}
+        }catch(RuntimeException|OutOfMemoryError e){if(e instanceof FusionService.Cancelled)throw (FusionService.Cancelled)e;android.util.Log.w("AmpyCam2","Optical restore fallback",e);return src;}
         finally{if(dst!=null)dst.recycle();}
     }
 }
