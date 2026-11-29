@@ -243,7 +243,7 @@ final class MultiFrame {
         progress.accept(94);Fused out=new Fused();out.reference=frames.get(best);out.samples.addAll(samples);out.count=accepted;out.sourceW=cw;out.sourceH=ch;out.registrationW=w;out.registrationH=h;out.localAligned=localAligned;out.phaseDiversity=phaseDiversity/Math.max(1,accepted-1);
         if(sr!=null&&accepted>=2&&sr.diverse){out.bitmap=sr.finish(merged);out.superResolved=true;out.coverage=sr.coverage;}
         else out.bitmap=Bitmap.createBitmap(merged,(h-ch)/2*w+(w-cw)/2,w,cw,ch,Bitmap.Config.ARGB_8888);
-        out.preCropped=true;out.engine=cache==null?"legacy":(usedNative?(usedJava?"AAFE mixed C++/Java":"AAFE C++20"):"AAFE Java")+(cache.edge!=null?" cached":" low-memory");out.cacheMs=cacheMs;out.decodeMs=decodeMs;out.registrationMs=registrationMs;out.accumulateMs=accumulateMs;out.threads=cache==null?1:threads;
+        out.preCropped=true;out.engine=cache==null?"legacy":(usedNative?(usedJava?"AAFE mixed Rust/Java":"AAFE Rust NEON"):"AAFE Java")+(cache.edge!=null?" cached":" low-memory");out.cacheMs=cacheMs;out.decodeMs=decodeMs;out.registrationMs=registrationMs;out.accumulateMs=accumulateMs;out.threads=cache==null?1:threads;
         progress.accept(100);return out;
     }
 }

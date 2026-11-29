@@ -19,7 +19,7 @@ public final class AafeKernelTest {
         Random r=new Random(2026);long total=0,nativeTotal=0;
         for(int test=0;test<8;test++){
             int w=401+test,h=337+test,rw=w-2*(test%3),rh=h-2*(test%2),left=(w-rw)/2,top=(h-rh)/2,block=192,cols=(rw+block-1)/block+1,rows=(rh+block-1)/block+1;
-            int[] ref=new int[w*h],src=new int[w*h];for(int i=0;i<ref.length;i++){int v=r.nextInt(256);ref[i]=0xff000000|v<<16|v<<8|v;int n=Math.max(0,Math.min(255,v+r.nextInt(41)-20));src[i]=0xff000000|n<<16|n<<8|n;}
+            int[] ref=new int[w*h],src=new int[w*h];for(int i=0;i<ref.length;i++){int v=r.nextInt(256);int a=(test%2==0?v:r.nextInt(256)),b=(test%2==0?v:r.nextInt(256));ref[i]=0xff000000|v<<16|a<<8|b;int n=Math.max(0,Math.min(255,v+r.nextInt(41)-20)),na=Math.max(0,Math.min(255,a+r.nextInt(41)-20)),nb=Math.max(0,Math.min(255,b+r.nextInt(41)-20));src[i]=0xff000000|n<<16|na<<8|nb;}
             float[] dx=new float[cols*rows],dy=new float[dx.length];for(int i=0;i<dx.length;i++){dx[i]=r.nextFloat()*3-1.5f;dy[i]=r.nextFloat()*3-1.5f;}
             int[] expected=ref.clone();short[] ew=new short[rw*rh];Arrays.fill(ew,(short)256);int count=legacy(ref,src,expected,ew,w,h,left,top,rw,rh,dx,dy,cols,rows,block);
             for(boolean cache:new boolean[]{false,true})for(int threads:new int[]{1,3,6}){
@@ -36,6 +36,6 @@ public final class AafeKernelTest {
             }
         }
         System.out.println("AAFE pixel/weight equivalence PASS: "+total+" compared pixel positions");
-        System.out.println("C++20 JNI exact pixel/weight equivalence PASS: "+nativeTotal+" compared positions");
+        System.out.println("Native JNI exact pixel/weight equivalence PASS: "+nativeTotal+" compared positions");
     }
 }

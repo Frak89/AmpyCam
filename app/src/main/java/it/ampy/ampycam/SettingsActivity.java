@@ -151,7 +151,7 @@ public class SettingsActivity extends Activity {
         toggle("faces", "Rilevamento volti (AF + Ritratto)", null, true);
 
         section("PERFORMANCE · NATIVE");
-        toggle("nativeAafe","Motore AAFE C++20 nativo","ON: accumulo C++ ARM64; OFF: Java AAFE per confronto. Richiede AAFE attivo.",true);
+        toggle("nativeAafe","Motore AAFE Rust + ARM NEON","ON: accumulo Rust ARM64 NEON; OFF: Java AAFE per confronto. Richiede AAFE attivo.",true);
         toggle("aafe","AAFE · Adaptive Fusion Engine","Cache contorni, campo di moto separabile e fusione parallela. OFF = algoritmo precedente per confronto.",true);
         choice("PROFILO",new String[]{"ENERGY SAVER","BALANCED","MAXIMUM PERFORMANCE · default"},p.i("performance",2),i->p.put("performance",i));
         choice("MOTORE IA",new String[]{RuntimeBridge.modern()?"AUTO · LiteRT GPU / CPU":"AUTO · NNAPI / CPU",RuntimeBridge.modern()?"LiteRT CPU":"TFLite CPU",RuntimeBridge.modern()?"GPU richiesto (fallback CPU)":"NNAPI richiesto (fallback CPU)"},p.i("aiBackend",0),i->p.put("aiBackend",i));

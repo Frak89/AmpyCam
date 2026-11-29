@@ -74,3 +74,6 @@ Runtime packaging correction: LiteRT 2.3.2 removed the Java NNAPI delegate. Mode
 
 ## AmpyCam3 Native alpha 1 (separate branch)
 Independent package `it.ampy.ampycam3.nativeapp`, ARM64, separate DCIM/Downloads folders, automatic AmpyCam2 updates disabled. Native C++20 JNI AAFE accumulator enabled by default with Java AAFE and legacy comparison switches. Uses non-critical JNI array access, no claimed zero-copy, six-thread bounded row-band execution, cooperative pause/cancel at band boundaries. Strict floating-point operation order and host JNI equivalence tests; Android ARM64 performance and equivalence must be measured on-device. Java Camera2, UI, alignment, optical stage and existing LiteRT/NNAPI flavor bridges remain during incremental migration. No automatic release or stable signing changes.
+
+## AmpyCam3 Native alpha 2 — Rust + ARM64 NEON
+Rust row accumulation with explicit NEON FADD assembly in RGB blending, strict floating point and unchanged AAFE algorithm. JNI ownership, cooperative cancellation and bounded C++ workers remain; Java and legacy switches remain. CI compares Java, C++ and Rust JNI outputs on host and SIMD blend against scalar under ARM64 QEMU. Real Tensor G2 timings are not yet measured. Existing Vulkan/LiteRT and capture queue unchanged. Debug signing only; no automatic release.

@@ -37,6 +37,10 @@ static inline jint sample(const jint* a,int w,double x,double y){
     float fx=static_cast<float>(x-ix),fy=static_cast<float>(y-iy);
     return blend(blend(a[k],a[k+1],fx),blend(a[k+w],a[k+w+1],fx),fy);
 }
+#ifdef AMPY_RUST
+struct Kernel;
+extern "C" int ampy_rust_rows(const Kernel*,int,int);
+#endif
 struct Kernel {
     const jint *ref,*src,*ix;
     jint* merged;
@@ -50,6 +54,9 @@ struct Kernel {
         return 1.f+e/35.f;
     }
     int rows(int from,int to) const {
+#ifdef AMPY_RUST
+        return ampy_rust_rows(this,from,to);
+#else
         int used=0;
         for(int j=from;j<to;j++){
             int gj=std::min(gridRows-2,j/block),grid=gj*cols;
@@ -71,6 +78,7 @@ struct Kernel {
             }
         }
         return used;
+#endif
     }
 };
 static void fail(JNIEnv* env,const char* msg){

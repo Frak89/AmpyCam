@@ -25,11 +25,28 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: C++20 and Java deterministic kernel test
+      - name: Rust toolchain and ARM64 targets
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add --toolchain stable aarch64-linux-android aarch64-unknown-linux-gnu
+          rustc +stable --version
+      - name: Rust scalar and ARM64 NEON equivalence (QEMU)
+        run: |
+          set -eux
+          rustc +stable --edition=2021 --test -O app/src/main/rust/aafe.rs -o /tmp/aafe-rust-test
+          /tmp/aafe-rust-test
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+          rustc +stable --edition=2021 --test -O --target aarch64-unknown-linux-gnu -C linker=aarch64-linux-gnu-gcc app/src/main/rust/aafe.rs -o /tmp/aafe-arm-test
+          qemu-aarch64 -L /usr/aarch64-linux-gnu /tmp/aafe-arm-test
+      - name: C++20 / Rust / Java deterministic kernel tests
         run: |
           mkdir -p /tmp/aafe-test
           g++ -std=c++20 -O3 -ffp-contract=off -fPIC -shared -pthread -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" app/src/main/cpp/aafe_native.cpp -o /tmp/aafe-test/libampy_aafe.so
           javac -d /tmp/aafe-test app/src/main/java/it/ampy/ampycam/AafeKernel.java app/src/main/java/it/ampy/ampycam/NativeAafe.java tools/AafeKernelTest.java
+          java -Djava.library.path=/tmp/aafe-test -cp /tmp/aafe-test it.ampy.ampycam.AafeKernelTest
+          rustc +stable --edition=2021 --crate-type staticlib -C opt-level=3 -C panic=abort app/src/main/rust/aafe.rs -o /tmp/aafe-test/libaafe_rust.a
+          g++ -DAMPY_RUST -std=c++20 -O3 -ffp-contract=off -fPIC -shared -pthread -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" app/src/main/cpp/aafe_native.cpp /tmp/aafe-test/libaafe_rust.a -ldl -lm -o /tmp/aafe-test/libampy_aafe.so
           java -Djava.library.path=/tmp/aafe-test -cp /tmp/aafe-test it.ampy.ampycam.AafeKernelTest
       - name: Prepare Android SDK
         shell: bash
@@ -71,7 +88,8 @@ jobs:
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
           "$NDK/shader-tools/linux-x86_64/glslc" -O app/src/main/cpp/detail.comp -o app/src/main/assets/detail.spv
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" -std=c++17 -O3 -shared -fPIC -static-libstdc++ app/src/main/cpp/detail.cpp -lvulkan -o app/src/main/jniLibs/arm64-v8a/libampy_vulkan.so
-          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" -std=c++20 -O3 -ffp-contract=off -shared -fPIC -static-libstdc++ -pthread app/src/main/cpp/aafe_native.cpp -o app/src/main/jniLibs/arm64-v8a/libampy_aafe.so
+          rustc +stable --edition=2021 --target aarch64-linux-android --crate-type staticlib -C opt-level=3 -C panic=abort app/src/main/rust/aafe.rs -o /tmp/libaafe_rust.a
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" -DAMPY_RUST -std=c++20 -O3 -ffp-contract=off -shared -fPIC -static-libstdc++ -pthread app/src/main/cpp/aafe_native.cpp /tmp/libaafe_rust.a -ldl -lm -llog -o app/src/main/jniLibs/arm64-v8a/libampy_aafe.so
       - name: Build APK (retry transient dependency errors)
         shell: bash
         run: |
@@ -98,7 +116,7 @@ jobs:
       - name: Upload native modern APK
         uses: actions/upload-artifact@v4
         with:
-          name: AmpyCam3-Native-Alpha1-MODERN
+          name: AmpyCam3-Native-Alpha2-Rust-NEON-MODERN
           path: app/build/outputs/apk/modern/debug/app-modern-debug.apk
           if-no-files-found: error
       - name: Build optional legacy NNAPI APK
@@ -109,6 +127,6 @@ jobs:
         if: steps.legacy.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: AmpyCam3-Native-Alpha1-LEGACY
+          name: AmpyCam3-Native-Alpha2-Rust-NEON-LEGACY
           path: app/build/outputs/apk/legacy/debug/app-legacy-debug.apk
           if-no-files-found: error
