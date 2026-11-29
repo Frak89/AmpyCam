@@ -50,7 +50,7 @@ public final class ImageSaver {
         public String style = "standard"; public float aspect = 4 / 3f; public int quality = 95;
         public boolean portrait; public RectF subject; public int blur = 60; public String model = "AmpyCam";
         public String lens = ""; public String dial = "P"; public boolean mirror;
-        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst, losslessMaster; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none",neuralError="none",cameraId="unknown",physicalId="unknown"; public int fused=1,neuralTiles,neuralTotal,storedFrames,localAligned; public long neuralMs,neuralChanged; public float neuralMean,phaseDiversity;
+        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst, losslessMaster, fullSr; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none",neuralError="none",cameraId="unknown",physicalId="unknown",fullSrStatus="off"; public int fused=1,neuralTiles,neuralTotal,storedFrames,localAligned; public long neuralMs,neuralChanged; public float neuralMean,phaseDiversity;
     }
 
     private ImageSaver() { }
@@ -103,6 +103,10 @@ public final class ImageSaver {
             baseline.status=(o.fused>=2?"FUSION ":"SINGOLO ")+o.fused+"/"+o.receivedFrames+"/"+o.requestedFrames+" · SALVO";
             try{baseline.thumb=thumb(tmp.getAbsolutePath(),320);}catch(Exception|OutOfMemoryError ignored){}
             onSaved.accept(baseline);progress(o,70);
+            if(o.fullSr&&Math.abs(o.requestedZoom-1f)<.015f&&Math.abs(o.extraZoom-1f)<.015f&&!o.mirror&&Math.abs(o.aspect-4f/3)<.03f){
+                o.fullSrStatus=saveFullSr(c,fused,o,fileNo,src);
+            }else if(o.fullSr)o.fullSrStatus="requires rear 1x 4:3";
+            fused.samples.clear();
             // Reuse the in-memory fusion raster: no JPEG decode/recompression before enhancement.
             batch.frames.clear();o.preCropped=true;o.mirror=false;o.enhance=true;
             Bitmap prepared=bmp;bmp=null;
@@ -114,6 +118,19 @@ public final class ImageSaver {
             safe.status=(baseline!=null?"BASE SALVA":"ORIGINALE SALVO")+" · "+e.getClass().getSimpleName();
             return safe;
         }finally{if(bmp!=null&&!bmp.isRecycled())bmp.recycle();if(tmp!=null)tmp.delete();if(refFile!=null)refFile.delete();}
+    }
+    private static String saveFullSr(Context c,MultiFrame.Fused fused,Opts o,int fileNo,ExifInterface source){
+        Bitmap sr=null;File tmp=null;
+        try{
+            FullFrameSR.Result result=FullFrameSR.reconstruct(c,fused);
+            if(result.bitmap==null)return result.status;
+            sr=result.bitmap;tmp=File.createTempFile("full_sr_",".jpg",c.getCacheDir());
+            try(FileOutputStream s=new FileOutputStream(tmp)){if(!sr.compress(Bitmap.CompressFormat.JPEG,Math.max(1,Math.min(100,o.quality)),s))throw new java.io.IOException("SR encode");}
+            try{ExifInterface e=new ExifInterface(tmp.getAbsolutePath());copyExif(source,e);e.setAttribute(ExifInterface.TAG_ORIENTATION,source.getAttribute(ExifInterface.TAG_ORIENTATION)==null?"1":source.getAttribute(ExifInterface.TAG_ORIENTATION));e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION,"AmpyCam2 experimental full-frame 2x measured sample reconstruction; coverage="+result.coverage+"; frames="+fused.count+"; no neural restoration");e.saveAttributes();}catch(Exception ex){Log.w(TAG,"SR EXIF",ex);}
+            insert(c,tmp,"SR2X_"+name(fileNo,"JPG"),"image/jpeg",true);
+            return "saved "+sr.getWidth()+"x"+sr.getHeight()+" coverage="+result.coverage;
+        }catch(Exception|OutOfMemoryError ex){Log.w(TAG,"Optional full-frame SR skipped",ex);return "fallback "+ex.getClass().getSimpleName();}
+        finally{if(sr!=null)sr.recycle();if(tmp!=null)tmp.delete();}
     }
     private static Result enhanced(Context c,byte[] jpeg,Bitmap supplied,Opts o,int fileNo,Result original){
         Bitmap bmp=supplied;File cache=null,out=null;
@@ -156,7 +173,7 @@ public final class ImageSaver {
     private static void stamp(ExifInterface e, Opts o, PictureStyle ps) {
         e.setAttribute(ExifInterface.TAG_SOFTWARE, "AmpyCam2 · " + ps.name + " · " + o.dial);
         e.setAttribute(ExifInterface.TAG_ARTIST, "AmpyCam");
-        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; frames=" + o.fused + "/" + o.receivedFrames + "/" + o.requestedFrames + "; source crop=" + o.sourceW + "x" + o.sourceH + "; SR2x=" + o.drizzle + "; flash fired/reported=" + o.flashFired + "/" + o.flashReported + "; coverage=" + o.coverage + "; restoration=" + o.detailBackend + "; neural tiles=" + o.neuralTiles + "/" + o.neuralTotal + "; neural ms=" + o.neuralMs + "; neural mean delta=" + o.neuralMean + "; neural changed=" + o.neuralChanged + "; neural fallback=" + o.neuralError + "; buffered=" + o.storedFrames + "; local aligned=" + o.localAligned + "; phase diversity=" + o.phaseDiversity + "; camera=" + o.cameraId + "; physical=" + o.physicalId);
+        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; frames=" + o.fused + "/" + o.receivedFrames + "/" + o.requestedFrames + "; source crop=" + o.sourceW + "x" + o.sourceH + "; SR2x=" + o.drizzle + "; flash fired/reported=" + o.flashFired + "/" + o.flashReported + "; coverage=" + o.coverage + "; restoration=" + o.detailBackend + "; neural tiles=" + o.neuralTiles + "/" + o.neuralTotal + "; neural ms=" + o.neuralMs + "; neural mean delta=" + o.neuralMean + "; neural changed=" + o.neuralChanged + "; neural fallback=" + o.neuralError + "; buffered=" + o.storedFrames + "; local aligned=" + o.localAligned + "; phase diversity=" + o.phaseDiversity + "; camera=" + o.cameraId + "; physical=" + o.physicalId + "; native SR2x=" + o.fullSrStatus);
     }
 
     private static final String[] TAGS = {

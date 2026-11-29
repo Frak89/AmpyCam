@@ -139,6 +139,7 @@ public class SettingsActivity extends Activity {
         section("SCATTO");
         choice("QUALITÀ JPEG",new String[]{"ULTRA · Q100","FINE · Q95","NORMALE · Q85"},p.i("jpegQ",100)>=100?0:p.i("jpegQ",100)>=95?1:2,i->p.put("jpegQ",new int[]{100,95,85}[i]));
         toggle("losslessMaster","Master PNG senza perdita","Copia aggiuntiva del risultato elaborato, senza compressione con perdita; più spazio.",false);
+        toggle("fullSr","SR2× nativa · sperimentale","File SR2X separato a 1×, solo con fasi subpixel sufficienti e memoria disponibile. Più tempo e spazio.",false);
         toggle("sound", "Suono otturatore", null, true);
         toggle("haptics", "Vibrazione", null, true);
         toggle("volShutter", "Tasti volume = pulsante di scatto", "Tieni premuto con RAFFICA per lo scatto continuo", true);

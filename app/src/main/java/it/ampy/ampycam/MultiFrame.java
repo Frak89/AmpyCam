@@ -13,7 +13,8 @@ final class MultiFrame {
         Batch(int n,long limit){expected=n;this.limit=limit;}
         boolean add(byte[] jpeg){if(jpeg==null||jpeg.length==0||(!frames.isEmpty()&&bytes+jpeg.length>limit))return false;frames.add(jpeg);bytes+=jpeg.length;return true;}
     }
-    static final class Fused { Bitmap bitmap; byte[] reference; int count; boolean superResolved,preCropped; float coverage; int sourceW,sourceH,localAligned; float phaseDiversity; }
+    static final class Sample {final byte[] jpeg;final double x,y;Sample(byte[] jpeg,double x,double y){this.jpeg=jpeg;this.x=x;this.y=y;}}
+    static final class Fused { final List<Sample> samples=new ArrayList<>(); Bitmap bitmap; byte[] reference; int count; boolean superResolved,preCropped; float coverage; int sourceW,sourceH,localAligned; float phaseDiversity; }
     static Bitmap decode(byte[] jpeg){return decode(jpeg,1f);}
     static Bitmap decode(byte[] jpeg,float zoom){
         BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;
@@ -191,6 +192,7 @@ final class MultiFrame {
         int cw=Math.max(1,Math.round(w/Math.max(1f,zoom))),ch=Math.max(1,Math.round(h/Math.max(1f,zoom)));
         Drizzle sr=Math.max(cw,ch)<=768&&Math.min(cw,ch)>=4?new Drizzle(pixels,w,h,cw,ch):null;
         Grid a=grids.get(best);int accepted=1,localAligned=0;float phaseDiversity=0;
+        List<Sample> samples=new ArrayList<>();samples.add(new Sample(frames.get(best),0,0));
         float span=Math.min(1f,Math.max(.18f,2.4f/Math.max(1f,zoom)));
         for(int k=0;k<frames.size();k++){
             progress.accept(25+65*k/frames.size());if(k==best)continue;Grid g=grids.get(k);
@@ -222,10 +224,10 @@ final class MultiFrame {
                     int wt=Math.max(1,Math.round(256*weight));merged[at]=blend(merged[at],c,wt/(float)(count+wt));
                     weights[q]=(short)Math.min(65535,count+wt);used++;
                 }
-                if(used>=Math.max(1,rw*rh/4)){accepted++;phaseDiversity+=Math.max(Math.abs(sx-Math.rint(sx)),Math.abs(sy-Math.rint(sy)));if(sr!=null)sr.add(src,sx,sy);}
+                if(used>=Math.max(1,rw*rh/4)){accepted++;samples.add(new Sample(frames.get(k),sx,sy));phaseDiversity+=Math.max(Math.abs(sx-Math.rint(sx)),Math.abs(sy-Math.rint(sy)));if(sr!=null)sr.add(src,sx,sy);}
             }finally{b.recycle();}
         }
-        progress.accept(94);Fused out=new Fused();out.reference=frames.get(best);out.count=accepted;out.sourceW=cw;out.sourceH=ch;out.localAligned=localAligned;out.phaseDiversity=phaseDiversity/Math.max(1,accepted-1);
+        progress.accept(94);Fused out=new Fused();out.reference=frames.get(best);out.samples.addAll(samples);out.count=accepted;out.sourceW=cw;out.sourceH=ch;out.localAligned=localAligned;out.phaseDiversity=phaseDiversity/Math.max(1,accepted-1);
         if(sr!=null&&accepted>=2&&sr.diverse){out.bitmap=sr.finish(merged);out.superResolved=true;out.coverage=sr.coverage;}
         else out.bitmap=Bitmap.createBitmap(merged,(h-ch)/2*w+(w-cw)/2,w,cw,ch,Bitmap.Config.ARGB_8888);
         out.preCropped=true;
