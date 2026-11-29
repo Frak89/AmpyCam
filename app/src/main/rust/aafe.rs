@@ -171,3 +171,60 @@ pub unsafe extern "C" fn ampy_local_row(a:*const i32,b:*const i32,w:i32,h:i32,le
     }
     refined
 }
+
+
+// Native reference gradient cache: identical integer luma and float weights.
+#[no_mangle]
+pub unsafe extern "C" fn ampy_edge_rows(a:*const i32,e:*mut f32,w:i32,h:i32,left:i32,top:i32,rw:i32,from:i32,to:i32){
+    for j in from..to {
+        let y=top+j;
+        for i in 0..rw {
+            let x=left+i;let at=(y*w+x) as usize;
+            let v=if x==0||x==w-1||y==0||y==h-1{1.0}else{
+                let d=(lum(*a.add(at+1))-lum(*a.add(at-1))).abs()+
+                    (lum(*a.add(at+w as usize))-lum(*a.add(at-w as usize))).abs();
+                1.0+d/35.0
+            };
+            *e.add((j*rw+i) as usize)=v;
+        }
+    }
+}
+#[inline] fn optical_y(c:i32)->f32{
+    0.299*channel(c,16) as f32+0.587*channel(c,8) as f32+0.114*channel(c,0) as f32
+}
+#[inline] fn optical_clamp(x:f32)->u32{round_positive(x.max(0.0).min(255.0))}
+#[no_mangle]
+pub unsafe extern "C" fn ampy_optical_rows(src:*const i32,out:*mut i32,w:i32,h:i32,iso:i32,from:i32,to:i32){
+    let strength=if iso>=1600{0.16}else if iso>=800{0.22}else{0.30};
+    let chroma=if iso>=800{0.36}else{0.16};
+    for j in from..to{
+        for i in 0..w{
+            let at=(j*w+i) as usize;let center=*src.add(at);
+            if i==0||i==w-1||j==0||j==h-1{*out.add(at)=center;continue}
+            let q=[*src.add(at-w as usize),*src.add(at+w as usize),*src.add(at-1),*src.add(at+1)];
+            let l=optical_y(center);let ys=q.map(optical_y);
+            let d=l-(ys[0]+ys[1]+ys[2]+ys[3])*0.25;
+            let edge=(ys[0]-ys[1]).abs().max((ys[2]-ys[3]).abs());
+            let add=if edge>5.0&&d.abs()>1.4{(d*strength).max(-5.0).min(5.0)}else{0.0};
+            let mut r=channel(center,16) as f32;let mut g=channel(center,8) as f32;let mut b=channel(center,0) as f32;
+            let (mut rr,mut gg,mut bb,mut sum)=(0.0,0.0,0.0,0.0);
+            for k in 0..4{
+                let wt=(1.0-(ys[k]-l).abs()/12.0).max(0.0);
+                rr+=(channel(q[k],16) as f32-ys[k])*wt;
+                gg+=(channel(q[k],8) as f32-ys[k])*wt;
+                bb+=(channel(q[k],0) as f32-ys[k])*wt;sum+=wt;
+            }
+            if sum>0.25{r+=chroma*(rr/sum-(r-l));g+=chroma*(gg/sum-(g-l));b+=chroma*(bb/sum-(b-l));}
+            *out.add(at)=(0xff000000|(optical_clamp(r+add)<<16)|(optical_clamp(g+add)<<8)|optical_clamp(b+add)) as i32;
+        }
+    }
+}
+#[cfg(test)]
+mod native_filter_tests{
+    use super::*;
+    #[test] fn flat_and_boundary(){
+        let a=vec![0xffaabbccu32 as i32;64];let mut edge=vec![0.0;64];let mut dst=vec![0;64];
+        unsafe{ampy_edge_rows(a.as_ptr(),edge.as_mut_ptr(),8,8,0,0,8,0,8);ampy_optical_rows(a.as_ptr(),dst.as_mut_ptr(),8,8,800,0,8);}
+        assert!(edge.iter().all(|&x|x==1.0));assert_eq!(a,dst);
+    }
+}

@@ -161,3 +161,35 @@ extern "C" JNIEXPORT jint JNICALL Java_it_ampy_ampycam_NativeAafe_fieldNative(
     return total;
 }
 #endif
+
+
+#ifdef AMPY_RUST
+extern "C" void ampy_edge_rows(const jint*,float*,int,int,int,int,int,int,int);
+extern "C" void ampy_optical_rows(const jint*,jint*,int,int,int,int,int);
+template<class F> static bool rowBands(JNIEnv* e,int rows,int threads,jobject checkpoint,F work){
+    auto cl=e->GetObjectClass(checkpoint);auto check=cl?e->GetMethodID(cl,"run","()V"):nullptr;if(!check)return false;
+    threads=std::clamp(threads,1,6);
+    try{
+        for(int from=0;from<rows;from+=64*threads){
+            e->CallVoidMethod(checkpoint,check);if(e->ExceptionCheck())return false;
+            std::vector<std::thread> pool;pool.reserve(threads-1);
+            auto band=[&](int t){int y=from+t*64;work(y,std::min(rows,y+64));};
+            try{for(int t=1;t<threads&&from+t*64<rows;t++)pool.emplace_back(band,t);band(0);}
+            catch(...){for(auto& worker:pool)if(worker.joinable())worker.join();throw;}
+            for(auto& worker:pool)worker.join();
+        }
+    }catch(...){fail(e,"Native filter worker failed");return false;}
+    return true;
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_it_ampy_ampycam_NativeAafe_edgeNative(JNIEnv* e,jclass,jintArray ref,jfloatArray dst,jint w,jint h,jint left,jint top,jint rw,jint rh,jint threads,jobject checkpoint){
+    if(!ref||!dst||!checkpoint||w<2||h<2||rw<1||rh<1||left<0||top<0||int64_t(left)+rw>w||int64_t(top)+rh>h||int64_t(w)*h>e->GetArrayLength(ref)||int64_t(rw)*rh>e->GetArrayLength(dst))return JNI_FALSE;
+    Array<jintArray,jint> a(e,ref);Array<jfloatArray,jfloat> d(e,dst,0);
+    if(!a.p||!d.p)return JNI_FALSE;
+    return rowBands(e,rh,threads,checkpoint,[&](int from,int to){ampy_edge_rows(a.p,d.p,w,h,left,top,rw,from,to);})?JNI_TRUE:JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_it_ampy_ampycam_NativeAafe_opticalNative(JNIEnv* e,jclass,jintArray src,jintArray dst,jint w,jint h,jint iso,jint threads,jobject checkpoint){
+    if(!src||!dst||!checkpoint||e->IsSameObject(src,dst)||w<3||h<3||int64_t(w)*h>e->GetArrayLength(src)||int64_t(w)*h>e->GetArrayLength(dst))return JNI_FALSE;
+    Array<jintArray,jint> a(e,src),d(e,dst,0);if(!a.p||!d.p)return JNI_FALSE;
+    return rowBands(e,h,threads,checkpoint,[&](int from,int to){ampy_optical_rows(a.p,d.p,w,h,iso,from,to);})?JNI_TRUE:JNI_FALSE;
+}
+#endif

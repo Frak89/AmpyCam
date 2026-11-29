@@ -98,13 +98,13 @@ final class TileBenchmark {
     private static String safe(String s){return s==null?"":s.replace('\n',' ').replace('\r',' ').replace(';',',');}
     private static String backend(ImageSaver.Opts o){
         if(o.neuralTiles==0)return "NO IA";
-        return o.detailBackend.startsWith("LiteRT CompiledModel GPU")?"LiteRT GPU*":o.detailBackend.startsWith("LiteRT CompiledModel CPU")?"LiteRT CPU":o.detailBackend.startsWith("NNAPI")?"NNAPI*":o.detailBackend.startsWith("TFLite")?"CPU":"UNKNOWN";
+        return o.detailBackend.startsWith("LiteRT CompiledModel GPU")?"LiteRT GPU*":o.detailBackend.startsWith("LiteRT Interpreter CPU")?"LiteRT Interpreter CPU":o.detailBackend.startsWith("LiteRT CompiledModel CPU")?"LiteRT CPU":o.detailBackend.startsWith("NNAPI")?"NNAPI*":o.detailBackend.startsWith("TFLite")?"CPU":"UNKNOWN";
     }
     private static ImageSaver.Opts options(ImageSaver.Opts parent,int batch){
         ImageSaver.Opts o=new ImageSaver.Opts();
         o.requestedBatch=batch;o.neuralMode=parent.debugFull?1:parent.neuralMode;
         o.debugNeural=parent.debugNeural;o.debugProtection=parent.debugProtection;o.debugBackend=parent.debugBackend;
-        o.sourceIso=parent.sourceIso;o.requestedZoom=parent.requestedZoom;o.performance=parent.performance;o.aiBackend=parent.aiBackend;
+        o.sourceIso=parent.sourceIso;o.requestedZoom=parent.requestedZoom;o.performance=parent.performance;o.aiBackend=parent.aiBackend;o.nativeAafe=parent.nativeAafe;
         return o;
     }
     private static Uri publishZip(Context c,File file,String name)throws Exception{
@@ -133,8 +133,8 @@ final class TileBenchmark {
         String name="BENCH_"+id+".zip";
         File temp=File.createTempFile("ampy_bench_",".zip",c.getCacheDir());
         long start=now();int done=0,planned=batches.length*4,failed=0;String stopped="complete";
-        StringBuilder csv=new StringBuilder("requested_batch;actual_batch;quadrant;row;col;backend;tiles;total_tiles;skipped;protected;calls;neural_ms;invoke_ms;prep_ms;optical_ms;gpu_ms;compute_ms;heap_before;heap_after;battery_temp_before;battery_temp_after;thermal_before;thermal_after;edge_before;edge_after;luma_delta;luma_mae;luma_mse;fallback;status\n");
-        StringBuilder summary=new StringBuilder("AmpyCam3 Native Alpha 3 benchmark\nSame pre-neural Fusion raster for all tests. Raw quadrant placement; NO stitching, feathering or global uniformization.\n")
+        StringBuilder csv=new StringBuilder("requested_batch;actual_batch;quadrant;row;col;backend;tiles;total_tiles;skipped;protected;calls;neural_ms;invoke_ms;prep_ms;optical_ms;gpu_ms;compute_ms;heap_before;heap_after;battery_temp_before;battery_temp_after;thermal_before;thermal_after;edge_before;edge_after;luma_delta;luma_mae;luma_mse;fallback;status;optical_engine\n");
+        StringBuilder summary=new StringBuilder("AmpyCam3 Native Alpha 4 benchmark\nSame pre-neural Fusion raster for all tests. Raw quadrant placement; NO stitching, feathering or global uniformization.\n")
             .append("model=").append(Build.MODEL).append(" Android=").append(Build.VERSION.SDK_INT).append(" resolution=").append(w).append("x").append(h)
             .append(" zoom=").append(parent.requestedZoom).append(" ISO=").append(parent.sourceIso).append(" frames=").append(parent.fused).append("/").append(parent.receivedFrames).append("/").append(parent.requestedFrames)
             .append(" camera=").append(parent.cameraId).append(" physical=").append(parent.physicalId).append(" SR=").append(parent.drizzle)
@@ -169,7 +169,7 @@ final class TileBenchmark {
                             try{
                                 input=Bitmap.createBitmap(source,ext.left,ext.top,ext.width(),ext.height());
                                 out=LocalDetail.neural(c,input,o);
-                                if(parent.debugOptical){long t=now();Bitmap b=OpticalRestore.apply(out,o.sourceIso,o.requestedZoom);if(b!=out&&out!=input)out.recycle();out=b;o.opticalMs=now()-t;}
+                                if(parent.debugOptical){long t=now();Bitmap b=OpticalRestore.apply(out,o.sourceIso,o.requestedZoom,o);if(b!=out&&out!=input)out.recycle();out=b;o.opticalMs=now()-t;}
                                 if(parent.debugVulkan){long t=now();Bitmap b=VulkanDetail.resize(c,out,out.getWidth(),out.getHeight());o.gpuMs=now()-t;
                                     if(b!=null){if(b!=out&&out!=input)out.recycle();out=b;o.gpuMode="Vulkan";}else o.gpuMode="unavailable";}
                                 if(parent.debugFeedback&&out!=input){
@@ -189,7 +189,7 @@ final class TileBenchmark {
                                 detailPng(zip,prefix+"_detail.png",resultCore,crops[q],first,second,parent.debugLabels);
                                 if(parent.debugQuadrants)fullPng(zip,prefix+"_full.png",resultCore,first,second,parent.debugLabels);
                                 if(collage!=null){Canvas canvas=new Canvas(collage);canvas.drawBitmap(resultCore,null,core,null);if(parent.debugLabels)label(canvas,core,first,second);}
-                                String row=requested+";"+o.neuralBatch+";"+(q+1)+";"+(q/2+1)+";"+(q%2+1)+";"+backend(o)+";"+o.neuralTiles+";"+o.neuralTotal+";"+o.neuralSkipped+";"+o.neuralProtected+";"+o.neuralCalls+";"+o.neuralMs+";"+o.neuralInvokeMs+";"+o.neuralPrepMs+";"+o.opticalMs+";"+o.gpuMs+";"+compute+";"+memBefore+";"+heap()+";"+tempBefore+";"+temperature(c)+";"+thBefore+";"+thermal(c)+";"+fmt(edges[q])+";"+fmt(m.edge)+";"+fmt(m.mean)+";"+fmt(m.mae)+";"+fmt(m.mse)+";"+safe(o.neuralError)+";"+status+"\n";
+                                String row=requested+";"+o.neuralBatch+";"+(q+1)+";"+(q/2+1)+";"+(q%2+1)+";"+backend(o)+";"+o.neuralTiles+";"+o.neuralTotal+";"+o.neuralSkipped+";"+o.neuralProtected+";"+o.neuralCalls+";"+o.neuralMs+";"+o.neuralInvokeMs+";"+o.neuralPrepMs+";"+o.opticalMs+";"+o.gpuMs+";"+compute+";"+memBefore+";"+heap()+";"+tempBefore+";"+temperature(c)+";"+thBefore+";"+thermal(c)+";"+fmt(edges[q])+";"+fmt(m.edge)+";"+fmt(m.mean)+";"+fmt(m.mae)+";"+fmt(m.mse)+";"+safe(o.neuralError)+";"+status+";"+o.opticalEngine+"\n";
                                 csv.append(row);
                                 zipText(zip,prefix+".txt","matrix="+first+"\nrequested batch="+requested+"\nactual batch="+o.neuralBatch+"\nbackend="+o.detailBackend+"\nGPU="+o.gpuMode+"\nfeedback="+o.qualityDecision+"\ncore="+core+"\ncontext="+ext+"\ndetail relative to core="+crops[q]+"\n"+csv.substring(0,csv.indexOf("\n")+1)+row);
                                 computeSum+=compute;neuralSum+=o.neuralMs;invokeSum+=o.neuralInvokeMs;calls+=o.neuralCalls;

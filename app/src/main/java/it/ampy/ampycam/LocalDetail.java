@@ -59,7 +59,7 @@ final class LocalDetail {
             o.gpuMode="parallel reference";o.detailBackend+= " + Vulkan reference";
         }
         if(o.opticalRestore&&(o.requestedZoom>=5f||o.sourceIso>=800)){
-            long start=android.os.SystemClock.elapsedRealtime();Bitmap optical=OpticalRestore.apply(restored,o.sourceIso,o.requestedZoom);
+            long start=android.os.SystemClock.elapsedRealtime();Bitmap optical=OpticalRestore.apply(restored,o.sourceIso,o.requestedZoom,o);
             if(optical!=restored&&restored!=reference)restored.recycle();restored=optical;o.opticalMs=android.os.SystemClock.elapsedRealtime()-start;
         }
         float restoredEdges=edgeEnergy(restored);
@@ -149,7 +149,7 @@ final class LocalDetail {
         private final ByteBuffer in=ByteBuffer.allocateDirect(TILE*TILE*4).order(ByteOrder.nativeOrder()),out=ByteBuffer.allocateDirect(TILE*TILE*4).order(ByteOrder.nativeOrder());
         private void init(Context c,boolean useNn)throws Exception {
             net=RuntimeBridge.open(c,"detail.tflite",1,TILE,useNn,2);
-            backend=RuntimeBridge.label(useNn);
+            backend=net.actualBackend()==null?RuntimeBridge.label(useNn):net.actualBackend();
         }
         float evaluate(Context c,Bitmap bitmap,float ax,float ay){
             if(!tried){
@@ -201,7 +201,7 @@ final class LocalDetail {
         }
     }
     private static final class BatchStats {boolean protection=true;int executed,skipped,protectedTiles;long calls,invokeNs,changed;double absDelta;}
-    interface Runner extends AutoCloseable {void run(ByteBuffer in,ByteBuffer out)throws Exception;void close();}
+    interface Runner extends AutoCloseable {void run(ByteBuffer in,ByteBuffer out)throws Exception;void close();default String actualBackend(){return null;}default String diagnostic(){return null;}}
     private static void runTiles(Runner net,java.util.List<NeuralTile> group,int batch,ByteBuffer in,ByteBuffer out,Bitmap dst,BatchStats stats)throws Exception{
         in.clear();out.clear();
         for(int i=0;i<batch;i++){float[] tile=group.get(Math.min(i,group.size()-1)).input;for(float v:tile)in.putFloat(v);}
@@ -259,7 +259,8 @@ final class LocalDetail {
                     o.neuralTiles=stats.executed;o.neuralSkipped=stats.skipped;o.neuralProtected=stats.protectedTiles;o.neuralMs=android.os.SystemClock.elapsedRealtime()-started;
                     o.neuralMean=(float)(stats.absDelta/((long)w*h));o.neuralChanged=stats.changed;o.neuralBatch=batch;o.neuralCalls=stats.calls;
                     o.neuralInvokeMs=stats.invokeNs/1_000_000L;o.neuralPrepMs=Math.max(0,o.neuralMs-o.neuralInvokeMs);
-                    o.detailBackend=stats.executed==0?"adaptive no neural tiles":RuntimeBridge.label(use)+" batch "+batch;
+                    o.detailBackend=stats.executed==0?"adaptive no neural tiles":(net.actualBackend()==null?RuntimeBridge.label(use):net.actualBackend())+" batch "+batch;
+                    if(net.diagnostic()!=null)o.neuralError=appendFailure(o.neuralError,net.diagnostic());
                     Bitmap result=dst;dst=null;return result;
                 }
             }catch(Exception|LinkageError|OutOfMemoryError ex){

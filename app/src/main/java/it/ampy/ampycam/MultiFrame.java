@@ -197,7 +197,7 @@ final class MultiFrame {
         Drizzle sr=Math.max(cw,ch)<=768&&Math.min(cw,ch)>=4?new Drizzle(pixels,w,h,cw,ch):null;
         AafeKernel.Cache cache=null;boolean usedNative=false,usedJava=false;
         if(aafe){stageStart=android.os.SystemClock.elapsedRealtime();Runtime rt=Runtime.getRuntime();long free=rt.maxMemory()-(rt.totalMemory()-rt.freeMemory());boolean edgeCache=free>4L*rw*rh+96L*1024*1024;
-            cache=new AafeKernel.Cache(pixels,w,h,left,top,rw,rh,(rw+191)/192+1,192,edgeCache,FusionService::checkpoint);cacheMs=android.os.SystemClock.elapsedRealtime()-stageStart;}
+            cache=new AafeKernel.Cache(pixels,w,h,left,top,rw,rh,(rw+191)/192+1,192,edgeCache,nativeAafe,threads,FusionService::checkpoint);cacheMs=android.os.SystemClock.elapsedRealtime()-stageStart;}
         Grid a=grids.get(best);int accepted=1,localAligned=0;float phaseDiversity=0;
         List<Sample> samples=new ArrayList<>();samples.add(new Sample(frames,best,0,0));
         float span=Math.min(1f,Math.max(.18f,2.4f/Math.max(1f,zoom)));
@@ -246,7 +246,7 @@ final class MultiFrame {
         progress.accept(94);Fused out=new Fused();out.reference=frames.get(best);out.samples.addAll(samples);out.count=accepted;out.sourceW=cw;out.sourceH=ch;out.registrationW=w;out.registrationH=h;out.localAligned=localAligned;out.phaseDiversity=phaseDiversity/Math.max(1,accepted-1);
         if(sr!=null&&accepted>=2&&sr.diverse){out.bitmap=sr.finish(merged);out.superResolved=true;out.coverage=sr.coverage;}
         else out.bitmap=Bitmap.createBitmap(merged,(h-ch)/2*w+(w-cw)/2,w,cw,ch,Bitmap.Config.ARGB_8888);
-        out.preCropped=true;out.engine=cache==null?"legacy":(usedNative?(usedJava?"AAFE mixed Rust/Java":"AAFE Rust NEON"):"AAFE Java")+(cache.edge!=null?" cached":" low-memory");out.cacheMs=cacheMs;out.decodeMs=decodeMs;out.registrationMs=registrationMs;out.accumulateMs=accumulateMs;out.threads=cache==null?1:threads;
+        out.preCropped=true;out.engine=cache==null?"legacy":(usedNative?(usedJava?"AAFE mixed Rust/Java":"AAFE Rust NEON"):"AAFE Java")+(cache.edge!=null?(cache.nativeEdge?" Rust edge cache":" Java edge cache"):" low-memory");out.cacheMs=cacheMs;out.decodeMs=decodeMs;out.registrationMs=registrationMs;out.accumulateMs=accumulateMs;out.threads=cache==null?1:threads;
         progress.accept(100);return out;
     }
 }

@@ -118,7 +118,7 @@ jobs:
       - name: Upload native modern APK
         uses: actions/upload-artifact@v4
         with:
-          name: AmpyCam3-Native-Alpha3-Rust-NEON-MODERN
+          name: AmpyCam3-Native-Alpha4-Rust-NEON-MODERN
           path: app/build/outputs/apk/modern/debug/app-modern-debug.apk
           if-no-files-found: error
       - name: Build optional legacy NNAPI APK
@@ -129,6 +129,6 @@ jobs:
         if: steps.legacy.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: AmpyCam3-Native-Alpha3-Rust-NEON-LEGACY
+          name: AmpyCam3-Native-Alpha4-Rust-NEON-LEGACY
           path: app/build/outputs/apk/legacy/debug/app-legacy-debug.apk
           if-no-files-found: error

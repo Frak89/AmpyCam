@@ -3,6 +3,8 @@ package it.ampy.ampycam;
 final class NativeAafe {
     static final boolean available;
     static {boolean ok=false;try{System.loadLibrary("ampy_aafe");ok=true;}catch(LinkageError|SecurityException ignored){}available=ok;}
+    static native boolean edgeNative(int[] ref,float[] dst,int w,int h,int left,int top,int rw,int rh,int threads,Runnable checkpoint);
+    static native boolean opticalNative(int[] src,int[] dst,int w,int h,int iso,int threads,Runnable checkpoint);
     static native double[] refineNative(int[] a,int[] b,int w,int h,double x,double y);
     static native int fieldNative(int[] a,int[] b,int w,int h,int left,int top,int rw,int rh,int cols,int rows,int block,double sx,double sy,float[] dx,float[] dy,int threads,Runnable checkpoint);
     private static native int accumulate(int[] ref,int[] src,int[] merged,short[] weights,

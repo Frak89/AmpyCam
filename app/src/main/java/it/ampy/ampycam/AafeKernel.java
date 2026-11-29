@@ -18,20 +18,24 @@ final class AafeKernel {
     }
     static final class Cache {
         final int w,h,left,top,rw,rh;final int[] ref,ix;final float[] u;
-        final float[] edge;
+        final float[] edge;final boolean nativeEdge;
         Cache(int[] ref,int w,int h,int left,int top,int rw,int rh,int cols,int block,boolean cacheEdges,Runnable checkpoint){
+            this(ref,w,h,left,top,rw,rh,cols,block,cacheEdges,false,1,checkpoint);
+        }
+        Cache(int[] ref,int w,int h,int left,int top,int rw,int rh,int cols,int block,boolean cacheEdges,boolean nativeCache,int threads,Runnable checkpoint){
             this.ref=ref;this.w=w;this.h=h;this.left=left;this.top=top;this.rw=rw;this.rh=rh;
             ix=new int[rw];u=new float[rw];
             for(int i=0;i<rw;i++){ix[i]=Math.min(cols-2,i/block);u[i]=(i%block)/(float)block;}
-            float[] e=null;
+            float[] e=null;boolean nativeDone=false;
             if(cacheEdges){
                 try{e=new float[rw*rh];}catch(OutOfMemoryError ignored){}
-                if(e!=null)for(int j=0;j<rh;j++){
+                if(e!=null&&nativeCache&&NativeAafe.available){try{nativeDone=NativeAafe.edgeNative(ref,e,w,h,left,top,rw,rh,threads,checkpoint);}catch(LinkageError ignored){}}
+                if(e!=null&&!nativeDone)for(int j=0;j<rh;j++){
                     if((j&31)==0)checkpoint.run();
                     for(int i=0;i<rw;i++)e[j*rw+i]=edgeFactor(i,j);
                 }
             }
-            edge=e;
+            edge=e;nativeEdge=nativeDone;
         }
         float edgeFactor(int i,int j){
             int x=i+left,yy=j+top,at=yy*w+x;

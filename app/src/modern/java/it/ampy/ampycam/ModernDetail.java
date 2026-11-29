@@ -5,14 +5,10 @@ import com.google.ai.edge.litert.Accelerator;
 import com.google.ai.edge.litert.CompiledModel;
 import com.google.ai.edge.litert.Environment;
 import com.google.ai.edge.litert.TensorBuffer;
-import com.google.android.gms.litert.LiteRt;
-import com.google.android.gms.litert.client.LiteRtInitializationOptions;
-import com.google.android.gms.tasks.Tasks;
 import java.nio.ByteBuffer;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
-/** Modern LiteRT runtime via Google Play services. Resources reused per group sequence.
+/** Modern LiteRT runtime bundled in APK. Resources reused per group sequence.
  * GPU requested explicitly; no claim that every operator runs on GPU. */
 final class ModernDetail implements AutoCloseable {
     private Environment env;
@@ -23,12 +19,10 @@ final class ModernDetail implements AutoCloseable {
         values=new float[count];
         String stage="initialize";
         try{
-            if(gpu){
-                LiteRtInitializationOptions options=LiteRtInitializationOptions.builder().setEnableGpu(true).build();
-                env=Tasks.await(LiteRt.initialize(context.getApplicationContext(),options),15,TimeUnit.SECONDS);
-                if(!env.getAvailableAccelerators().contains(Accelerator.GPU))throw new IllegalStateException("LiteRT GPU unavailable");
-            }else env=Tasks.await(LiteRt.initialize(context.getApplicationContext()),15,TimeUnit.SECONDS);
-            stage="compile "+asset+" accelerators="+env.getAvailableAccelerators();
+            env=Environment.create();
+            // The accelerator enumeration itself failed on the previous runtime.
+            // Compile the requested target directly and let a real inference test validate it.
+            stage="compile "+asset;
             model=CompiledModel.create(context.getAssets(),asset,new CompiledModel.Options(gpu?Accelerator.GPU:Accelerator.CPU),env);
             stage="create buffers "+asset;
             inputs=model.createInputBuffers();outputs=model.createOutputBuffers();

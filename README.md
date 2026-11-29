@@ -80,3 +80,6 @@ Rust row accumulation with explicit NEON FADD assembly in RGB blending, strict f
 
 ## Native Alpha 3
 Rust subpixel refinement and parallel local motion field with the existing search and gradient cost; Java fallback retained for comparison. Static model specialization ignores delegate-created temporary tensor indices, and CI requires validated fixed batches 2/4/8/16. Failure logs include backend, attempted batch, exception message and LiteRT initialization/compilation/buffer phase. Native registration still requires device quality and timing validation; GPU availability is not guaranteed.
+
+## Alpha 4
+Bundled LiteRT 2.3.2 + GPU module replaces Play services. Direct target compile, real finite-output warmup before processing, two-minute failure cooldown per backend/model (initialization failures shared), CPU Interpreter fallback within the same standalone runtime. Legacy NNAPI stays isolated. Native Rust reference edge cache and stripe-based optical filter use existing weights and filter coefficients; log actual optical path. No GPU or TPU performance claim before device verification. CI tests Rust and AArch64 kernels; host and Android runtime still distinct.

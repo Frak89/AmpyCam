@@ -9,8 +9,8 @@ android {
         ndk { abiFilters 'arm64-v8a' }
         minSdk 26
         targetSdk 36
-        versionCode 3
-        versionName '3.0.0-native-alpha.3'
+        versionCode 4
+        versionName '3.0.0-native-alpha.4'
     }
     flavorDimensions "runtime"
     productFlavors {
@@ -44,7 +44,8 @@ android {
 
 dependencies {
     // Never bundle the incompatible runtime API families in one APK.
-    modernImplementation 'com.google.android.gms:play-services-litert:17.0.0'
+    modernImplementation 'com.google.ai.edge.litert:litert:2.3.2'
+    modernImplementation 'com.google.ai.edge.litert:litert-gpu:2.3.2'
     legacyImplementation 'org.tensorflow:tensorflow-lite:2.16.1'
     implementation 'androidx.media3:media3-transformer:1.5.1'
     implementation 'androidx.media3:media3-effect:1.5.1'

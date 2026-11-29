@@ -7,6 +7,28 @@ import android.graphics.Bitmap;
 final class OpticalRestore {
     private static float y(int c){return .299f*(c>>16&255)+.587f*(c>>8&255)+.114f*(c&255);}
     private static int clamp(float v){return Math.max(0,Math.min(255,Math.round(v)));}
+    static Bitmap apply(Bitmap src,int iso,float zoom,ImageSaver.Opts opts){
+        if(opts.nativeAafe&&NativeAafe.available){
+            Bitmap result=null;
+            try{
+                int w=src.getWidth(),h=src.getHeight();if(w<3||h<3)return src;
+                result=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+                final int stripe=192;int[] a=new int[w*(Math.min(h,stripe)+2)],b=new int[a.length];
+                int threads=opts.performance==2?Math.min(6,Runtime.getRuntime().availableProcessors()):opts.performance==1?3:1;
+                for(int y=0;y<h;y+=stripe){
+                    FusionService.checkpoint();int end=Math.min(h,y+stripe),start=Math.max(0,y-1),stop=Math.min(h,end+1),n=stop-start;
+                    src.getPixels(a,0,w,0,start,w,n);
+                    if(!NativeAafe.opticalNative(a,b,w,n,iso,threads,FusionService::checkpoint))throw new IllegalStateException("Native optical unavailable");
+                    result.setPixels(b,(y-start)*w,w,0,y,w,end-y);
+                }
+                opts.opticalEngine="Rust native";Bitmap out=result;result=null;return out;
+            }catch(RuntimeException|LinkageError|OutOfMemoryError ex){
+                if(ex instanceof FusionService.Cancelled)throw (FusionService.Cancelled)ex;
+                android.util.Log.w("AmpyCam3","Native optical fallback",ex);
+            }finally{if(result!=null)result.recycle();}
+        }
+        opts.opticalEngine="Java fallback";return apply(src,iso,zoom);
+    }
     static Bitmap apply(Bitmap src,int iso,float zoom){
         int w=src.getWidth(),h=src.getHeight();if(w<3||h<3)return src;
         Bitmap dst=null;
