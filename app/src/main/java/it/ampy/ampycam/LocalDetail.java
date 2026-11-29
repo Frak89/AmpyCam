@@ -231,6 +231,7 @@ final class LocalDetail {
         for(int attempt=0;attempt<4;attempt++){
             boolean use=attempt<2;int batch=attempt%2==0?4:1;
             if(use&&Build.VERSION.SDK_INT<28)continue;
+            if(batch==4){try(InputStream check=c.getAssets().open("detail_pro_batch4.tflite")){}catch(java.io.IOException missing){continue;}}
             NnApiDelegate d=null;Bitmap dst=null;
             long started=android.os.SystemClock.elapsedRealtime();
             try{

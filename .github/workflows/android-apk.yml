@@ -66,6 +66,13 @@ jobs:
           pip install tensorflow-cpu==2.16.1 scikit-image==0.25.2
           python tools/train_detail.py
           python tools/train_detail_pro.py
+          # Batch is experimental; failure must not discard the validated single-tile model.
+          if python tools/validate_detail_batch4.py; then
+            echo "Batch4 model validated"
+          else
+            rm -f app/src/main/assets/detail_pro_batch4.tflite
+            echo "::warning::Batch4 unavailable; APK will use validated Batch1 fallback"
+          fi
       - name: Build Vulkan compute backend (arm64)
         shell: bash
         run: |
