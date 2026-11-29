@@ -150,6 +150,24 @@ public class SettingsActivity extends Activity {
         toggle("mirrorFront", "Specchia le foto della fotocamera frontale", null, true);
         toggle("faces", "Rilevamento volti (AF + Ritratto)", null, true);
 
+        section("DEBUG / BENCHMARK · TILE ENGINE");
+        int[] bs={1,2,4,8,16};int bi=2;for(int i=0;i<bs.length;i++)if(bs[i]==p.i("requestedBatch",4))bi=i;
+        choice("BATCH NEURALE",new String[]{"1","2","4","8","16"},bi,i->p.put("requestedBatch",bs[i]));
+        toggle("debugEnabled","Abilita modalità debug","Produce file diagnostici separati; non altera gli originali.",false);
+        toggle("debugBenchmark","Benchmark automatico al prossimo scatto Fusion","Stessa immagine, tutti i batch selezionati, quattro quadranti sequenziali e report ZIP.",false);
+        choice("SUITE BENCHMARK",new String[]{"1 · 2 · 4 · 8 · 16","4 · 8 · 16","1 · 4","Solo batch selezionato"},p.i("debugSuite",0),i->p.put("debugSuite",i));
+        choice("BACKEND TEST",new String[]{"AUTO · NNAPI / CPU","Solo CPU","NNAPI richiesto (fallback CPU)"},p.i("debugBackend",0),i->p.put("debugBackend",i));
+        toggle("debugCollage","Collage 2×2 senza stitching","Quadranti incollati senza feathering né uniformazione finale.",true);
+        toggle("debugQuadrants","Salva quadranti interi separati","PNG senza perdita nel report ZIP; maggiore spazio.",false);
+        toggle("debugBorders","Mostra linee griglia","Linee diagnostiche solo sul collage esportato.",false);
+        toggle("debugLabels","Watermark matrice","Q01 [1,1], Q02 [1,2], Q03 [2,1], Q04 [2,2]; batch e backend.",true);
+        choice("OVERLAP CONTESTO",new String[]{"0 px · bordi grezzi","32 px","64 px","96 px"},Math.max(0,Math.min(3,p.i("debugOverlap",0)/32)),i->p.put("debugOverlap",i*32));
+        toggle("debugFull","Full neural benchmark","Disabilita il salto selettivo dei tasselli per confrontare lo stesso carico.",false);
+        toggle("debugNeural","Stage neurale","Abilita inferenze nei test.",true);
+        toggle("debugProtection","Protezione microdettagli","Limita il residual quando diminuisce il contrasto.",true);
+        toggle("debugFeedback","Quality feedback locale","Controllo dei contorni dentro ogni quadrante.",true);
+        toggle("debugOptical","Restauro ottico locale","Applica il filtro cromatico e dei contorni ai quadranti.",true);
+        toggle("debugVulkan","Vulkan locale","Esegue il passaggio GPU nei quadranti del test.",true);
         section("ASSISTENZA AL FUOCO / ESPOSIZIONE");
         int[] pc = {0xffff2bd6, 0xff00ffe2, 0xffff2b4e, 0xffffd16a, 0xffffffff};
         String[] pcn = {"MAGENTA", "CIANO", "ROSSO", "GIALLO", "BIANCO"};

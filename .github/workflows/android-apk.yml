@@ -67,12 +67,14 @@ jobs:
           python tools/train_detail.py
           python tools/train_detail_pro.py
           # Batch is experimental; failure must not discard the validated single-tile model.
-          if python tools/validate_detail_batch4.py; then
-            echo "Batch4 model validated"
-          else
-            rm -f app/src/main/assets/detail_pro_batch4.tflite
-            echo "::warning::Batch4 unavailable; APK will use validated Batch1 fallback"
-          fi
+          for size in 2 4 8 16; do
+            if python tools/validate_detail_batch4.py "$size"; then
+              echo "Batch $size validated"
+            else
+              rm -f "app/src/main/assets/detail_pro_batch${size}.tflite"
+              echo "::warning::Batch $size unavailable; runtime will use smaller validated batch"
+            fi
+          done
       - name: Build Vulkan compute backend (arm64)
         shell: bash
         run: |
@@ -110,13 +112,13 @@ jobs:
         if: env.AMPYCAM_SIGNED != 'true'
         run: |
           mkdir -p test-out
-          cp app/build/outputs/apk/debug/app-debug.apk test-out/AmpyCam2-Beta15-TEST.apk
+          cp app/build/outputs/apk/debug/app-debug.apk test-out/AmpyCam2-Beta16-TEST.apk
           printf '%s\n' 'TEST ONLY: debug signature may differ from existing installation. Not an automatic update. Back up app data before uninstalling any installed version.' > test-out/README.txt
       - name: Upload manual test APK
         if: env.AMPYCAM_SIGNED != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: AmpyCam2-Beta15-TEST
+          name: AmpyCam2-Beta16-TEST
           path: test-out/
           if-no-files-found: error
       - name: Verify permanent signer
