@@ -139,6 +139,8 @@ public class SettingsActivity extends Activity {
         section("SCATTO");
         choice("QUALITÀ JPEG",new String[]{"ULTRA · Q100","FINE · Q95","NORMALE · Q85"},p.i("jpegQ",100)>=100?0:p.i("jpegQ",100)>=95?1:2,i->p.put("jpegQ",new int[]{100,95,85}[i]));
         toggle("losslessMaster","Master PNG senza perdita","Copia aggiuntiva del risultato elaborato, senza compressione con perdita; più spazio.",false);
+        toggle("testWatermark","Test watermark symbol","Originale pulito · Fusion: stella · AI Fusion: cervello. Solo JPEG di confronto.",false);
+        choice("RESTAURO NEURALE",new String[]{"ADAPTIVE · preserva dettaglio","FULL · tutti i tasselli"},p.i("neuralMode",0)==1?1:0,i->p.put("neuralMode",i));
         toggle("fullSr","SR2× nativa · sperimentale","File SR2X separato a 1×, solo con fasi subpixel sufficienti e memoria disponibile. Più tempo e spazio.",false);
         toggle("sound", "Suono otturatore", null, true);
         toggle("haptics", "Vibrazione", null, true);

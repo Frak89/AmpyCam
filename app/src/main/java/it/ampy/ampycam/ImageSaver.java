@@ -50,7 +50,7 @@ public final class ImageSaver {
         public String style = "standard"; public float aspect = 4 / 3f; public int quality = 95;
         public boolean portrait; public RectF subject; public int blur = 60; public String model = "AmpyCam";
         public String lens = ""; public String dial = "P"; public boolean mirror;
-        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst, losslessMaster, fullSr; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none",neuralError="none",cameraId="unknown",physicalId="unknown",fullSrStatus="off"; public int fused=1,neuralTiles,neuralTotal,storedFrames,localAligned; public long neuralMs,neuralChanged; public float neuralMean,phaseDiversity;
+        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst, losslessMaster, fullSr, testWatermark; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none",neuralError="none",cameraId="unknown",physicalId="unknown",fullSrStatus="off"; public int fused=1,neuralTiles,neuralTotal,storedFrames,localAligned; public long neuralMs,neuralChanged; public float neuralMean,phaseDiversity,detailBefore,detailAfter; public int neuralMode,neuralSkipped,neuralProtected; public String qualityDecision="none",gpuMode="none",watermark="none";
     }
 
     private ImageSaver() { }
@@ -96,7 +96,10 @@ public final class ImageSaver {
             progress(o,63);
             // Persist an independently readable baseline before allocating neural/GPU working buffers.
             tmp=File.createTempFile("fusion_",".jpg",c.getCacheDir());
-            try(FileOutputStream stream=new FileOutputStream(tmp)){if(!bmp.compress(Bitmap.CompressFormat.JPEG,Math.max(1,Math.min(100,o.quality)),stream))throw new java.io.IOException("Fusion encode");}
+            Bitmap marked=null;
+            try{if(o.testWatermark&&o.fused>=2){marked=TestWatermark.apply(bmp,false);o.watermark="star";}
+                try(FileOutputStream stream=new FileOutputStream(tmp)){if(!(marked!=null?marked:bmp).compress(Bitmap.CompressFormat.JPEG,Math.max(1,Math.min(100,o.quality)),stream))throw new java.io.IOException("Fusion encode");}
+            }finally{if(marked!=null)marked.recycle();}
             try{ExifInterface dst=new ExifInterface(tmp.getAbsolutePath());copyExif(src,dst);dst.setAttribute(ExifInterface.TAG_ORIENTATION,"1");stamp(dst,o,PictureStyle.of(o.style));dst.saveAttributes();}catch(Exception e){Log.w(TAG,"Fusion EXIF",e);}
             Result published=new Result();published.name=(o.fused>=2?"FUSION_":"SINGLE_")+name(fileNo,"JPG");
             published.uri=insert(c,tmp,published.name,"image/jpeg",true);baseline=published;
@@ -150,16 +153,20 @@ public final class ImageSaver {
             if(o.portrait)bmp=portrait(bmp,o.subject,o.blur);
             PictureStyle ps=PictureStyle.of(o.style);
             if(!ps.isIdentity())bmp=style(bmp,ps);
-            try(FileOutputStream stream=new FileOutputStream(out)){
-                if(!bmp.compress(Bitmap.CompressFormat.JPEG,Math.max(1,Math.min(100,o.quality)),stream))throw new java.io.IOException("JPEG encode");
-            }
+            boolean neural=o.neuralTiles>0;
+            o.watermark="none";Bitmap marked=null;
+            try{if(o.testWatermark&&o.fused>=2){marked=TestWatermark.apply(bmp,neural);o.watermark=neural?"brain":"star";}
+                try(FileOutputStream stream=new FileOutputStream(out)){
+                    if(!(marked!=null?marked:bmp).compress(Bitmap.CompressFormat.JPEG,Math.max(1,Math.min(100,o.quality)),stream))throw new java.io.IOException("JPEG encode");
+                }
+            }finally{if(marked!=null)marked.recycle();}
             if(o.losslessMaster){File png=null;try{png=File.createTempFile("master_",".png",c.getCacheDir());try(FileOutputStream s=new FileOutputStream(png)){if(!bmp.compress(Bitmap.CompressFormat.PNG,100,s))throw new java.io.IOException("PNG encode");}insert(c,png,"MASTER_"+name(fileNo,"PNG"),"image/png",true);}catch(Exception|OutOfMemoryError ex){Log.w(TAG,"Optional PNG master",ex);}finally{if(png!=null)png.delete();}}
             bmp.recycle();bmp=null;
             try{
                 ExifInterface dst=new ExifInterface(out.getAbsolutePath());copyExif(src,dst);
                 dst.setAttribute(ExifInterface.TAG_ORIENTATION,"1");stamp(dst,o,ps);dst.saveAttributes();
             }catch(Exception ex){Log.w(TAG,"EXIF optional",ex);}
-            Result r=new Result();boolean neural=o.detailBackend.contains("TFLite")||o.detailBackend.contains("NNAPI");
+            Result r=new Result();
             r.name=(o.requestedFrames>1?((neural?"AI_":"ENH_")+(o.fused>=2?"FUSION_":"SINGLE_")):"")+name(fileNo,"JPG");
             progress(o,97);r.uri=insert(c,out,r.name,"image/jpeg",true);
             r.status=(o.requestedFrames>1?"FUSION "+o.fused+"/"+o.receivedFrames+"/"+o.requestedFrames+(o.drizzle?" · SR2×":o.fused>=2?" · DENOISE":" · NO FUSION"):"SALVATA")+" · "+o.detailBackend+(o.flashBurst?" · FLASH "+o.flashFired+"/"+o.flashReported:"");
@@ -173,7 +180,7 @@ public final class ImageSaver {
     private static void stamp(ExifInterface e, Opts o, PictureStyle ps) {
         e.setAttribute(ExifInterface.TAG_SOFTWARE, "AmpyCam2 · " + ps.name + " · " + o.dial);
         e.setAttribute(ExifInterface.TAG_ARTIST, "AmpyCam");
-        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; frames=" + o.fused + "/" + o.receivedFrames + "/" + o.requestedFrames + "; source crop=" + o.sourceW + "x" + o.sourceH + "; SR2x=" + o.drizzle + "; flash fired/reported=" + o.flashFired + "/" + o.flashReported + "; coverage=" + o.coverage + "; restoration=" + o.detailBackend + "; neural tiles=" + o.neuralTiles + "/" + o.neuralTotal + "; neural ms=" + o.neuralMs + "; neural mean delta=" + o.neuralMean + "; neural changed=" + o.neuralChanged + "; neural fallback=" + o.neuralError + "; buffered=" + o.storedFrames + "; local aligned=" + o.localAligned + "; phase diversity=" + o.phaseDiversity + "; camera=" + o.cameraId + "; physical=" + o.physicalId + "; native SR2x=" + o.fullSrStatus);
+        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; frames=" + o.fused + "/" + o.receivedFrames + "/" + o.requestedFrames + "; source crop=" + o.sourceW + "x" + o.sourceH + "; SR2x=" + o.drizzle + "; flash fired/reported=" + o.flashFired + "/" + o.flashReported + "; coverage=" + o.coverage + "; restoration=" + o.detailBackend + "; neural tiles=" + o.neuralTiles + "/" + o.neuralTotal + "; neural ms=" + o.neuralMs + "; neural mean delta=" + o.neuralMean + "; neural changed=" + o.neuralChanged + "; neural fallback=" + o.neuralError + "; buffered=" + o.storedFrames + "; local aligned=" + o.localAligned + "; phase diversity=" + o.phaseDiversity + "; camera=" + o.cameraId + "; physical=" + o.physicalId + "; native SR2x=" + o.fullSrStatus + "; neural skipped=" + o.neuralSkipped + "; neural protected=" + o.neuralProtected + "; edge before/after=" + o.detailBefore + "/" + o.detailAfter + "; quality=" + o.qualityDecision + "; GPU mode=" + o.gpuMode + "; watermark=" + o.watermark);
     }
 
     private static final String[] TAGS = {

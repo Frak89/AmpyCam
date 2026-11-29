@@ -1252,7 +1252,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             shot.frames.add(new long[]{0, 0});
         }
         ImageSaver.Opts o = new ImageSaver.Opts();
-        o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = shot.jpegQ; o.losslessMaster=pr.b("losslessMaster",false);o.fullSr=pr.b("fullSr",false); o.dial = CamState.DIAL[d];
+        o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = shot.jpegQ; o.losslessMaster=pr.b("losslessMaster",false);o.testWatermark=pr.b("testWatermark",false);o.neuralMode=pr.i("neuralMode",0);o.fullSr=pr.b("fullSr",false); o.dial = CamState.DIAL[d];
         o.portrait = st.mode == CamState.M_PORTRAIT; o.blur = st.portraitBlur;
         o.mirror = info.front && pr.b("mirrorFront", true);
         o.extraZoom = extraZoom(); o.requestedZoom = zoom; o.enhance = zoom >= 5f;
