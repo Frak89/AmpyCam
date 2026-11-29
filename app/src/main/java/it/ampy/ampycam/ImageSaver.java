@@ -50,7 +50,7 @@ public final class ImageSaver {
         public String style = "standard"; public float aspect = 4 / 3f; public int quality = 95;
         public boolean portrait; public RectF subject; public int blur = 60; public String model = "AmpyCam";
         public String lens = ""; public String dial = "P"; public boolean mirror;
-        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst, losslessMaster, fullSr, testWatermark; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none",neuralError="none",cameraId="unknown",physicalId="unknown",fullSrStatus="off"; public int fused=1,neuralTiles,neuralTotal,storedFrames,localAligned; public long neuralMs,neuralChanged; public float neuralMean,phaseDiversity,detailBefore,detailAfter; public int neuralMode,neuralSkipped,neuralProtected; public String qualityDecision="none",gpuMode="none",watermark="none";
+        public float extraZoom = 1f, requestedZoom = 1f; public java.util.function.IntConsumer progress; public boolean enhance, preCropped, drizzle, flashBurst, losslessMaster, fullSr, testWatermark,zoomSr,opticalRestore; public int flashFired,flashReported; public int requestedFrames=1, receivedFrames=1, sourceW,sourceH; public float coverage; public String detailBackend = "none",neuralError="none",cameraId="unknown",physicalId="unknown",fullSrStatus="off"; public int fused=1,neuralTiles,neuralTotal,storedFrames,localAligned; public long neuralMs,neuralChanged; public float neuralMean,phaseDiversity,detailBefore,detailAfter; public int neuralMode,neuralSkipped,neuralProtected; public String qualityDecision="none",gpuMode="none",watermark="none",captureStop="unknown",zoomSrStatus="off"; public int diskFrames,sourceIso; public long bufferBytes,spillMs,mergeMs,srMs,neuralInvokeMs,neuralPrepMs,gpuMs,opticalMs,neuralCalls; public int neuralBatch;
     }
 
     private ImageSaver() { }
@@ -79,14 +79,14 @@ public final class ImageSaver {
     }
     static Result saveFusion(Context c,MultiFrame.Batch batch,Opts o,int fileNo,java.util.function.Consumer<Result> onSaved)throws Exception{
         Result baseline=null; Bitmap bmp=null; File tmp=null,refFile=null;
-        o.requestedFrames=batch.expected;o.receivedFrames=batch.received;o.storedFrames=batch.frames.size();
+        o.requestedFrames=batch.expected;o.receivedFrames=batch.received;o.storedFrames=batch.frames.size();o.diskFrames=batch.frames.diskCount;o.bufferBytes=batch.frames.bytes;o.spillMs=batch.frames.writeMs;o.captureStop=batch.received>=batch.expected?"complete":("complete".equals(batch.stopReason)?"interrupted":batch.stopReason);
         try{
-            progress(o,25);MultiFrame.Fused fused=MultiFrame.merge(batch.frames,o.extraZoom,pct->progress(o,25+pct*35/100));
+            progress(o,25);long mergeStart=android.os.SystemClock.elapsedRealtime();MultiFrame.Fused fused=MultiFrame.merge(batch.frames,o.extraZoom,pct->progress(o,25+pct*35/100));o.mergeMs=android.os.SystemClock.elapsedRealtime()-mergeStart;
             o.fused=fused.count;o.preCropped=fused.preCropped;o.drizzle=fused.superResolved;o.sourceW=fused.sourceW;o.sourceH=fused.sourceH;o.coverage=fused.coverage;o.localAligned=fused.localAligned;o.phaseDiversity=fused.phaseDiversity;
             bmp=fused.bitmap;
             refFile=File.createTempFile("ref_",".jpg",c.getCacheDir());
             try(FileOutputStream s=new FileOutputStream(refFile)){s.write(fused.reference);}
-            ExifInterface src=new ExifInterface(refFile.getAbsolutePath());
+            ExifInterface src=new ExifInterface(refFile.getAbsolutePath());o.sourceIso=src.getAttributeInt(ExifInterface.TAG_ISO_SPEED_RATINGS,0);
             bmp=orient(bmp,src.getAttributeInt(ExifInterface.TAG_ORIENTATION,1),o.mirror);
             if(Math.abs(Math.max(bmp.getWidth(),bmp.getHeight())/(float)Math.min(bmp.getWidth(),bmp.getHeight())-o.aspect)>.02f)bmp=crop(bmp,o.aspect);
             if(!o.preCropped&&o.extraZoom>1.001f){
@@ -109,6 +109,18 @@ public final class ImageSaver {
             if(o.fullSr&&Math.abs(o.requestedZoom-1f)<.015f&&Math.abs(o.extraZoom-1f)<.015f&&!o.mirror&&Math.abs(o.aspect-4f/3)<.03f){
                 o.fullSrStatus=saveFullSr(c,fused,o,fileNo,src);
             }else if(o.fullSr)o.fullSrStatus="requires rear 1x 4:3";
+            // Reconstruct from registered source samples before neural interpolation, only when phase and memory gates pass.
+            if(o.zoomSr&&o.extraZoom>1.001f&&!o.drizzle){
+                long srStart=android.os.SystemClock.elapsedRealtime();Bitmap rebuilt=null;
+                try{FullFrameSR.Result sr=FullFrameSR.reconstruct(c,fused,true);o.zoomSrStatus=sr.status;
+                    if(sr.bitmap!=null){rebuilt=sr.bitmap;rebuilt=orient(rebuilt,src.getAttributeInt(ExifInterface.TAG_ORIENTATION,1),o.mirror);
+                        if(Math.abs(Math.max(rebuilt.getWidth(),rebuilt.getHeight())/(float)Math.min(rebuilt.getWidth(),rebuilt.getHeight())-o.aspect)>.02f)rebuilt=crop(rebuilt,o.aspect);
+                        // Keep an ordinary final output at the existing target resolution; use reconstructed samples before AI.
+                        float scale=Math.min(1f,Math.max(3072f,Math.max(bmp.getWidth(),bmp.getHeight()))/Math.max(rebuilt.getWidth(),rebuilt.getHeight()));
+                        Bitmap work=Bitmap.createScaledBitmap(rebuilt,Math.max(1,Math.round(rebuilt.getWidth()*scale)),Math.max(1,Math.round(rebuilt.getHeight()*scale)),true);
+                        if(work!=rebuilt)rebuilt.recycle();rebuilt=null;bmp.recycle();bmp=work;o.drizzle=true;o.coverage=sr.coverage;o.zoomSrStatus="reconstructed before AI";}
+                }catch(Exception|OutOfMemoryError ex){o.zoomSrStatus="fallback "+ex.getClass().getSimpleName();Log.w(TAG,"Zoom SR fallback",ex);}finally{if(rebuilt!=null&&!rebuilt.isRecycled())rebuilt.recycle();o.srMs=android.os.SystemClock.elapsedRealtime()-srStart;}
+            }
             fused.samples.clear();
             // Reuse the in-memory fusion raster: no JPEG decode/recompression before enhancement.
             batch.frames.clear();o.preCropped=true;o.mirror=false;o.enhance=true;
@@ -180,7 +192,7 @@ public final class ImageSaver {
     private static void stamp(ExifInterface e, Opts o, PictureStyle ps) {
         e.setAttribute(ExifInterface.TAG_SOFTWARE, "AmpyCam2 · " + ps.name + " · " + o.dial);
         e.setAttribute(ExifInterface.TAG_ARTIST, "AmpyCam");
-        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; frames=" + o.fused + "/" + o.receivedFrames + "/" + o.requestedFrames + "; source crop=" + o.sourceW + "x" + o.sourceH + "; SR2x=" + o.drizzle + "; flash fired/reported=" + o.flashFired + "/" + o.flashReported + "; coverage=" + o.coverage + "; restoration=" + o.detailBackend + "; neural tiles=" + o.neuralTiles + "/" + o.neuralTotal + "; neural ms=" + o.neuralMs + "; neural mean delta=" + o.neuralMean + "; neural changed=" + o.neuralChanged + "; neural fallback=" + o.neuralError + "; buffered=" + o.storedFrames + "; local aligned=" + o.localAligned + "; phase diversity=" + o.phaseDiversity + "; camera=" + o.cameraId + "; physical=" + o.physicalId + "; native SR2x=" + o.fullSrStatus + "; neural skipped=" + o.neuralSkipped + "; neural protected=" + o.neuralProtected + "; edge before/after=" + o.detailBefore + "/" + o.detailAfter + "; quality=" + o.qualityDecision + "; GPU mode=" + o.gpuMode + "; watermark=" + o.watermark);
+        e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Picture Style: " + ps.name + "; zoom=" + o.requestedZoom + "; extra crop=" + o.extraZoom + "; frames=" + o.fused + "/" + o.receivedFrames + "/" + o.requestedFrames + "; source crop=" + o.sourceW + "x" + o.sourceH + "; SR2x=" + o.drizzle + "; flash fired/reported=" + o.flashFired + "/" + o.flashReported + "; coverage=" + o.coverage + "; restoration=" + o.detailBackend + "; neural tiles=" + o.neuralTiles + "/" + o.neuralTotal + "; neural ms=" + o.neuralMs + "; neural mean delta=" + o.neuralMean + "; neural changed=" + o.neuralChanged + "; neural fallback=" + o.neuralError + "; buffered=" + o.storedFrames + "; local aligned=" + o.localAligned + "; phase diversity=" + o.phaseDiversity + "; camera=" + o.cameraId + "; physical=" + o.physicalId + "; native SR2x=" + o.fullSrStatus + "; neural skipped=" + o.neuralSkipped + "; neural protected=" + o.neuralProtected + "; edge before/after=" + o.detailBefore + "/" + o.detailAfter + "; quality=" + o.qualityDecision + "; GPU mode=" + o.gpuMode + "; watermark=" + o.watermark + "; capture stop=" + o.captureStop + "; disk frames=" + o.diskFrames + "; buffer bytes=" + o.bufferBytes + "; spill ms=" + o.spillMs + "; merge ms=" + o.mergeMs + "; zoom SR=" + o.zoomSrStatus + "; SR ms=" + o.srMs + "; neural batch=" + o.neuralBatch + "; neural calls=" + o.neuralCalls + "; invoke ms=" + o.neuralInvokeMs + "; prep/render ms=" + o.neuralPrepMs + "; GPU ms=" + o.gpuMs + "; optical ms=" + o.opticalMs);
     }
 
     private static final String[] TAGS = {

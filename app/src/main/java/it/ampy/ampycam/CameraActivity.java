@@ -1252,7 +1252,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             shot.frames.add(new long[]{0, 0});
         }
         ImageSaver.Opts o = new ImageSaver.Opts();
-        o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = shot.jpegQ; o.losslessMaster=pr.b("losslessMaster",false);o.testWatermark=pr.b("testWatermark",false);o.neuralMode=pr.i("neuralMode",0);o.fullSr=pr.b("fullSr",false); o.dial = CamState.DIAL[d];
+        o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = shot.jpegQ; o.losslessMaster=pr.b("losslessMaster",false);o.testWatermark=pr.b("testWatermark",false);o.neuralMode=pr.i("neuralMode",0);o.fullSr=pr.b("fullSr",false);o.zoomSr=pr.b("zoomSr",true);o.opticalRestore=pr.b("opticalRestore",true); o.dial = CamState.DIAL[d];
         o.portrait = st.mode == CamState.M_PORTRAIT; o.blur = st.portraitBlur;
         o.mirror = info.front && pr.b("mirrorFront", true);
         o.extraZoom = extraZoom(); o.requestedZoom = zoom; o.enhance = zoom >= 5f;
@@ -1265,11 +1265,11 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             shot.sequential=true;
             long[] exp=shot.frames.get(0);
             for(int i=1;i<n;i++)shot.frames.add(exp.clone());
-            shot.meta.put("fusion",new MultiFrame.Batch(n,Math.min(96L*1024*1024,Math.max(32L*1024*1024,Runtime.getRuntime().maxMemory()/6))));
+            shot.meta.put("fusion",new MultiFrame.Batch(getApplicationContext(),n,Math.min(64L*1024*1024,Math.max(16L*1024*1024,Runtime.getRuntime().maxMemory()/8))));
             fusionBusy=true; activeFusion=shot; fusionReport=(shot.flashBurst?"FLASH BURST ":"FUSION ")+"0/"+n;
             FusionService.begin(this,shot.id,n);updateFusionProgress();
             hud.showToast("FUSION · "+n+" SCATTI");
-            fusionDeadline=()->{if(!saver.isShutdown()&&activeFusion==shot){eng.cancelSequence(shot);saver.execute(()->finishFusion(shot));}};
+            fusionDeadline=()->{if(!saver.isShutdown()&&activeFusion==shot){eng.cancelSequence(shot);saver.execute(()->{MultiFrame.Batch pending=(MultiFrame.Batch)shot.meta.get("fusion");if(pending!=null&&!pending.finished)pending.stopReason="timeout";finishFusion(shot);});}};
             fusionTimer.postDelayed(fusionDeadline,Math.max(45000L,n*6000L));
         }
         if(shot.meta.get("fusion")==null)fusionReport=shot.precapture?"FUSION OFF · FLASH":shot.raw?"FUSION OFF · RAW":"FUSION OFF · MODALITA";
@@ -1477,7 +1477,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
 
     @Override public void onShotFailed(CameraEngine.Shot shot, String why) {
         ui.post(() -> { if (shot.yuv) { stacker = null; endNight(); } hud.showToast("⚠ " + why); });
-        if(shot.meta.get("fusion")!=null && !saver.isShutdown()){eng.cancelSequence(shot);saver.execute(()->finishFusion(shot));}
+        if(shot.meta.get("fusion")!=null && !saver.isShutdown()){eng.cancelSequence(shot);saver.execute(()->{MultiFrame.Batch pending=(MultiFrame.Batch)shot.meta.get("fusion");if(pending!=null&&!pending.finished)pending.stopReason="camera: "+why;finishFusion(shot);});}
     }
 
     @Override public void onRecording(boolean started) {
