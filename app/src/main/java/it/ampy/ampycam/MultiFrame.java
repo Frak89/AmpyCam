@@ -15,7 +15,7 @@ final class MultiFrame {
         boolean add(byte[] jpeg){if(jpeg==null||jpeg.length==0){stopReason="empty JPEG";return false;}try{frames.store(jpeg);return true;}catch(java.io.IOException|RuntimeException ex){stopReason="buffer "+ex.getClass().getSimpleName();return false;}}
     }
     static final class Sample {final List<byte[]> frames;final int index;final double x,y;Sample(List<byte[]> frames,int index,double x,double y){this.frames=frames;this.index=index;this.x=x;this.y=y;}byte[] jpeg(){return frames.get(index);}}
-    static final class Fused { final List<Sample> samples=new ArrayList<>(); Bitmap bitmap; byte[] reference; int count; boolean superResolved,preCropped; float coverage; int sourceW,sourceH,localAligned,registrationW,registrationH; float phaseDiversity; }
+    static final class Fused { final List<Sample> samples=new ArrayList<>(); Bitmap bitmap; byte[] reference; int count; boolean superResolved,preCropped; float coverage; int sourceW,sourceH,localAligned,registrationW,registrationH; float phaseDiversity; String engine="legacy"; long cacheMs,decodeMs,registrationMs,accumulateMs; int threads; }
     static Bitmap decode(byte[] jpeg){return decode(jpeg,1f);}
     static Bitmap decode(byte[] jpeg,float zoom){
         BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;
@@ -175,15 +175,17 @@ final class MultiFrame {
             coverage=covered/(float)out.length;return Bitmap.createBitmap(out,ow,oh,Bitmap.Config.ARGB_8888);
         }
     }
-    static Fused merge(List<byte[]> frames,float zoom,java.util.function.IntConsumer progress){
+    static Fused merge(List<byte[]> frames,float zoom,java.util.function.IntConsumer progress,boolean aafe,int threads){
         if(frames.isEmpty())throw new IllegalArgumentException("No frames");
         final float originalZoom=zoom;
         final float fraction=zoom>=2f?Math.min(1f,Math.max(.24f,2.4f/zoom)):1f;
         zoom=Math.max(1f,zoom*fraction);
+        long decodeMs=0,registrationMs=0,accumulateMs=0,cacheMs=0,stageStart=android.os.SystemClock.elapsedRealtime();
         List<Grid> grids=new ArrayList<>();int best=0;
         for(byte[] jpeg:frames){Bitmap b=decode(jpeg,originalZoom);try{Grid g=grid(b,zoom);grids.add(g);if(g.sharp>grids.get(best).sharp)best=grids.size()-1;}finally{b.recycle();}progress.accept(25*grids.size()/frames.size());}
         Bitmap ref=decode(frames.get(best),originalZoom);int w=ref.getWidth(),h=ref.getHeight();
         int[] pixels=new int[w*h];ref.getPixels(pixels,0,w,0,0,w,h);ref.recycle();
+        decodeMs+=android.os.SystemClock.elapsedRealtime()-stageStart;
         // Fuse in the final zoom crop plus a registration margin; retain full frame outside it.
         int rw=Math.min(w,Math.max(64,(int)Math.ceil(w/Math.max(1f,zoom)*1.25f)));
         int rh=Math.min(h,Math.max(64,(int)Math.ceil(h/Math.max(1f,zoom)*1.25f)));
@@ -192,28 +194,34 @@ final class MultiFrame {
         int[] merged=pixels.clone(); short[] weights=new short[rw*rh]; java.util.Arrays.fill(weights,(short)256);
         int cw=Math.max(1,Math.round(w/Math.max(1f,zoom))),ch=Math.max(1,Math.round(h/Math.max(1f,zoom)));
         Drizzle sr=Math.max(cw,ch)<=768&&Math.min(cw,ch)>=4?new Drizzle(pixels,w,h,cw,ch):null;
+        AafeKernel.Cache cache=null;
+        if(aafe){stageStart=android.os.SystemClock.elapsedRealtime();Runtime rt=Runtime.getRuntime();long free=rt.maxMemory()-(rt.totalMemory()-rt.freeMemory());boolean edgeCache=free>4L*rw*rh+96L*1024*1024;
+            cache=new AafeKernel.Cache(pixels,w,h,left,top,rw,rh,(rw+191)/192+1,192,edgeCache,FusionService::checkpoint);cacheMs=android.os.SystemClock.elapsedRealtime()-stageStart;}
         Grid a=grids.get(best);int accepted=1,localAligned=0;float phaseDiversity=0;
         List<Sample> samples=new ArrayList<>();samples.add(new Sample(frames,best,0,0));
         float span=Math.min(1f,Math.max(.18f,2.4f/Math.max(1f,zoom)));
         for(int k=0;k<frames.size();k++){
             progress.accept(25+65*k/frames.size());if(k==best)continue;Grid g=grids.get(k);
             if(g.w!=a.w||g.h!=a.h||g.sharp<a.sharp*.55)continue;
-            double min=Double.MAX_VALUE;int dx=0,dy=0;
+            stageStart=android.os.SystemClock.elapsedRealtime();double min=Double.MAX_VALUE;int dx=0,dy=0;
             for(int y=-9;y<=9;y++)for(int x=-9;x<=9;x++){double c=cost(a,g,x,y);if(c<min-1e-8||(Math.abs(c-min)<=1e-8&&x*x+y*y<dx*dx+dy*dy)){min=c;dx=x;dy=y;}}
             if(min>Math.max(7,a.sharp*1.1)||Math.abs(dx)==9||Math.abs(dy)==9)continue;
             double xm=cost(a,g,dx-1,dy),xp=cost(a,g,dx+1,dy),ym=cost(a,g,dx,dy-1),yp=cost(a,g,dx,dy+1);
             double subx=offset(xm,min,xp),suby=offset(ym,min,yp);
             double sx=(dx+subx)*w*span/a.w,sy=(dy+suby)*h*span/a.h;
+            registrationMs+=android.os.SystemClock.elapsedRealtime()-stageStart;stageStart=android.os.SystemClock.elapsedRealtime();
             Bitmap b=decode(frames.get(k),originalZoom);try{
                 if(b.getWidth()!=w||b.getHeight()!=h)continue;
-                int[] src=new int[w*h];b.getPixels(src,0,w,0,0,w,h);int used=0;
+                int[] src=new int[w*h];b.getPixels(src,0,w,0,0,w,h);int used=0;decodeMs+=android.os.SystemClock.elapsedRealtime()-stageStart;stageStart=android.os.SystemClock.elapsedRealtime();
                 double[] refined=refine(pixels,src,w,h,sx,sy);sx=refined[0];sy=refined[1];
                 int tested=0,consistent=0;
                 int step=Math.max(1,Math.min(rw,rh)/64);
                 for(int j=0;j<rh;j+=step)for(int i=0;i<rw;i+=step){double x=i+left+sx,y=j+top+sy;if(x<0||x>=w-1||y<0||y>=h-1)continue;tested++;if(Math.abs(y(bilinear(src,w,x,y))-y(pixels[(j+top)*w+i+left]))<=24)consistent++;}
                 if(tested==0||consistent*2<tested)continue;
                 LocalField field=new LocalField(pixels,src,w,h,left,top,rw,rh,sx,sy);localAligned+=field.refined;
-                for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){if(i==0&&(j&31)==0)FusionService.checkpoint();
+                registrationMs+=android.os.SystemClock.elapsedRealtime()-stageStart;stageStart=android.os.SystemClock.elapsedRealtime();
+                if(cache!=null)used=AafeKernel.merge(cache,src,merged,weights,field.dx,field.dy,field.cols,field.rows,field.block,threads,FusionService::checkpoint);
+                else for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){if(i==0&&(j&31)==0)FusionService.checkpoint();
                     double x=i+left+field.x(i,j),y=j+top+field.y(i,j);
                     if(x<0||x>=w-1||y<0||y>=h-1)continue;
                     int c=bilinear(src,w,x,y),at=(j+top)*w+i+left,refc=pixels[at],q=j*rw+i;
@@ -225,13 +233,14 @@ final class MultiFrame {
                     int wt=Math.max(1,Math.round(256*weight));merged[at]=blend(merged[at],c,wt/(float)(count+wt));
                     weights[q]=(short)Math.min(65535,count+wt);used++;
                 }
+                accumulateMs+=android.os.SystemClock.elapsedRealtime()-stageStart;
                 if(used>=Math.max(1,rw*rh/4)){accepted++;samples.add(new Sample(frames,k,sx,sy));phaseDiversity+=Math.max(Math.abs(sx-Math.rint(sx)),Math.abs(sy-Math.rint(sy)));if(sr!=null)sr.add(src,sx,sy);}
             }finally{b.recycle();}
         }
         progress.accept(94);Fused out=new Fused();out.reference=frames.get(best);out.samples.addAll(samples);out.count=accepted;out.sourceW=cw;out.sourceH=ch;out.registrationW=w;out.registrationH=h;out.localAligned=localAligned;out.phaseDiversity=phaseDiversity/Math.max(1,accepted-1);
         if(sr!=null&&accepted>=2&&sr.diverse){out.bitmap=sr.finish(merged);out.superResolved=true;out.coverage=sr.coverage;}
         else out.bitmap=Bitmap.createBitmap(merged,(h-ch)/2*w+(w-cw)/2,w,cw,ch,Bitmap.Config.ARGB_8888);
-        out.preCropped=true;
+        out.preCropped=true;out.engine=cache==null?"legacy":cache.edge!=null?"AAFE cached":"AAFE low-memory";out.cacheMs=cacheMs;out.decodeMs=decodeMs;out.registrationMs=registrationMs;out.accumulateMs=accumulateMs;out.threads=cache==null?1:threads;
         progress.accept(100);return out;
     }
 }

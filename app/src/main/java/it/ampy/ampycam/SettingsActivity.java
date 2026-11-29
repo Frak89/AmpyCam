@@ -151,6 +151,7 @@ public class SettingsActivity extends Activity {
         toggle("faces", "Rilevamento volti (AF + Ritratto)", null, true);
 
         section("PERFORMANCE");
+        toggle("aafe","AAFE · Adaptive Fusion Engine","Cache contorni, campo di moto separabile e fusione parallela. OFF = algoritmo precedente per confronto.",true);
         choice("PROFILO",new String[]{"ENERGY SAVER","BALANCED","MAXIMUM PERFORMANCE · default"},p.i("performance",2),i->p.put("performance",i));
         choice("MOTORE IA",new String[]{"AUTO · LiteRT GPU / fallback","LiteRT CPU","NNAPI legacy"},p.i("aiBackend",0),i->p.put("aiBackend",i));
         LinearLayout job=card();job.addView(text("CODA FUSION · PAUSA / RIPRENDI / ANNULLA",13,th.accent,true));job.setOnClickListener(v->FusionService.showControls(this));
