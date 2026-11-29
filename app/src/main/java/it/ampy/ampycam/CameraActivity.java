@@ -1266,6 +1266,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             long[] exp=shot.frames.get(0);
             for(int i=1;i<n;i++)shot.frames.add(exp.clone());
             shot.meta.put("fusion",new MultiFrame.Batch(getApplicationContext(),n,Math.min(64L*1024*1024,Math.max(16L*1024*1024,Runtime.getRuntime().maxMemory()/8))));
+            if(o.debugEnabled&&o.debugBenchmark)pr.put("debugBenchmark",false); // arm once per eligible Fusion capture
             fusionBusy=true; activeFusion=shot; fusionReport=(shot.flashBurst?"FLASH BURST ":"FUSION ")+"0/"+n;
             FusionService.begin(this,shot.id,n);updateFusionProgress();
             hud.showToast("FUSION · "+n+" SCATTI");

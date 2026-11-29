@@ -132,7 +132,7 @@ final class TileBenchmark {
         String id=String.format(Locale.US,"%04d_%d",fileNo,System.currentTimeMillis());
         String name="BENCH_"+id+".zip";
         File temp=File.createTempFile("ampy_bench_",".zip",c.getCacheDir());
-        long start=now();int done=0,planned=batches.length*4;String stopped="complete";
+        long start=now();int done=0,planned=batches.length*4,failed=0;String stopped="complete";
         StringBuilder csv=new StringBuilder("requested_batch;actual_batch;quadrant;row;col;backend;tiles;total_tiles;skipped;protected;calls;neural_ms;invoke_ms;prep_ms;optical_ms;gpu_ms;compute_ms;heap_before;heap_after;battery_temp_before;battery_temp_after;thermal_before;thermal_after;edge_before;edge_after;luma_delta;luma_mae;luma_mse;fallback;status\n");
         StringBuilder summary=new StringBuilder("AmpyCam2 Beta 16 benchmark\nSame pre-neural Fusion raster for all tests. Raw quadrant placement; NO stitching, feathering or global uniformization.\n")
             .append("model=").append(Build.MODEL).append(" Android=").append(Build.VERSION.SDK_INT).append(" resolution=").append(w).append("x").append(h)
@@ -193,7 +193,7 @@ final class TileBenchmark {
                                 zipText(zip,prefix+".txt","matrix="+first+"\nrequested batch="+requested+"\nactual batch="+o.neuralBatch+"\nbackend="+o.detailBackend+"\nGPU="+o.gpuMode+"\nfeedback="+o.qualityDecision+"\ncore="+core+"\ncontext="+ext+"\ndetail relative to core="+crops[q]+"\n"+csv.substring(0,csv.indexOf("\n")+1)+row);
                                 computeSum+=compute;neuralSum+=o.neuralMs;invokeSum+=o.neuralInvokeMs;calls+=o.neuralCalls;
                             }catch(Exception|OutOfMemoryError ex){
-                                complete=false;status="error "+ex.getClass().getSimpleName();summary.append("B").append(requested).append(" ").append(matrix(q)).append(" ").append(status).append('\n');
+                                complete=false;failed++;status="error "+ex.getClass().getSimpleName();summary.append("B").append(requested).append(" ").append(matrix(q)).append(" ").append(status).append('\n');
                                 zipText(zip,prefix+".txt","matrix="+matrix(q)+"\nrequested batch="+requested+"\n"+status+"\n"+safe(ex.getMessage())+"\n");
                                 Log.w(TAG,"Benchmark quadrant",ex);
                             }finally{
@@ -218,11 +218,11 @@ final class TileBenchmark {
                     summary.append(line).append('\n');zipText(zip,"B"+requested+"/summary.txt",line+"\n");
                     if(!"complete".equals(stopped))break outer;
                 }
-                summary.append("status=").append(stopped).append(" quadrants=").append(done).append("/").append(planned).append(" elapsed ms=").append(now()-start).append('\n');
+                summary.append("status=").append(stopped).append(" failed quadrants=").append(failed).append(" quadrants=").append(done).append("/").append(planned).append(" elapsed ms=").append(now()-start).append('\n');
                 zipText(zip,"SUMMARY.txt",summary.toString());zipText(zip,"results.csv",csv.toString());
             }
             publishZip(c,temp,name);
-            return name+" ("+done+"/"+planned+", "+stopped+")";
+            return name+" ("+done+"/"+planned+", failed="+failed+", "+stopped+")";
         }finally{temp.delete();}
     }
     private static String matrix(int q){return String.format(Locale.US,"Q%02d [%d,%d]",q+1,q/2+1,q%2+1);}

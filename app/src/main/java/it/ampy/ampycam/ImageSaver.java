@@ -165,7 +165,10 @@ public final class ImageSaver {
             }
             if(o.enhance||o.extraZoom>1.001f||o.fused>1){
                 // Diagnostic switches are local to the benchmark; ordinary output remains protected.
-                o.debugNeural=true;o.debugProtection=true;o.debugBackend=0;bmp=LocalDetail.restore(c,bmp,o);
+                o.debugNeural=true;o.debugProtection=true;o.debugBackend=0;
+                java.util.function.IntConsumer originalProgress=o.progress;
+                if(o.debugEnabled&&(o.debugBenchmark||o.debugCollage||o.debugQuadrants)&&o.fused>=2&&originalProgress!=null)o.progress=v->originalProgress.accept(82+Math.max(0,Math.min(12,(v-70)*12/24)));
+                try{bmp=LocalDetail.restore(c,bmp,o);}finally{o.progress=originalProgress;}
             }
             progress(o,94);
             if(o.portrait)bmp=portrait(bmp,o.subject,o.blur);
