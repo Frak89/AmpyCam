@@ -5,6 +5,7 @@ on:
     branches: [ "ampycam3-native" ]
     paths:
       - 'app/**'
+      - 'tools/**'
       - 'build.gradle'
       - 'settings.gradle'
       - 'gradle.properties'
@@ -48,6 +49,7 @@ jobs:
           rustc +stable --edition=2021 --crate-type staticlib -C opt-level=3 -C panic=abort app/src/main/rust/aafe.rs -o /tmp/aafe-test/libaafe_rust.a
           g++ -DAMPY_RUST -std=c++20 -O3 -ffp-contract=off -fPIC -shared -pthread -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" app/src/main/cpp/aafe_native.cpp /tmp/aafe-test/libaafe_rust.a -ldl -lm -o /tmp/aafe-test/libampy_aafe.so
           java -Djava.library.path=/tmp/aafe-test -cp /tmp/aafe-test it.ampy.ampycam.AafeKernelTest
+          java -Djava.library.path=/tmp/aafe-test -cp /tmp/aafe-test it.ampy.ampycam.AafeKernelTest filters
       - name: Prepare Android SDK
         shell: bash
         run: |

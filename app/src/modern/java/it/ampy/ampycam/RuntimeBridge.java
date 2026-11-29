@@ -39,6 +39,8 @@ final class RuntimeBridge {
         }
         if(accel)throw new IllegalStateException("GPU unavailable/cooldown: "+reason);
         final String note=reason;
+        String cpuKey="Interpreter:"+asset;String cpuBlocked=blocked(cpuKey);
+        if(cpuBlocked!=null)throw new IllegalStateException("CPU Interpreter cooldown: "+cpuBlocked);
         Interpreter net=null;
         try{
             Interpreter.Options options=new Interpreter.Options().setNumThreads(threads);
@@ -50,6 +52,6 @@ final class RuntimeBridge {
             final Interpreter runner=net;
             LocalDetail.Runner r=new LocalDetail.Runner(){public void run(ByteBuffer in,ByteBuffer out){runner.run(in,out);}public void close(){runner.close();}public String actualBackend(){return "LiteRT Interpreter CPU";}public String diagnostic(){return note;}};
             selfTest(r,batch*tile*tile);return r;
-        }catch(Exception|LinkageError ex){if(net!=null)net.close();throw new IllegalStateException("CompiledModel and Interpreter failed: "+note+" | "+ex.getMessage(),ex);}
+        }catch(Exception|LinkageError ex){if(net!=null)net.close();remember(cpuKey,ex.getClass().getSimpleName()+": "+ex.getMessage());throw new IllegalStateException("CompiledModel and Interpreter failed: "+note+" | "+ex.getMessage(),ex);}
     }
 }

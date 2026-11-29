@@ -188,7 +188,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_it_ampy_ampycam_NativeAafe_edgeNative
     return rowBands(e,rh,threads,checkpoint,[&](int from,int to){ampy_edge_rows(a.p,d.p,w,h,left,top,rw,from,to);})?JNI_TRUE:JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_it_ampy_ampycam_NativeAafe_opticalNative(JNIEnv* e,jclass,jintArray src,jintArray dst,jint w,jint h,jint iso,jint threads,jobject checkpoint){
-    if(!src||!dst||!checkpoint||e->IsSameObject(src,dst)||w<3||h<3||int64_t(w)*h>e->GetArrayLength(src)||int64_t(w)*h>e->GetArrayLength(dst))return JNI_FALSE;
+    if(!src||!dst||!checkpoint||e->IsSameObject(src,dst)||w<3||h<1||int64_t(w)*h>e->GetArrayLength(src)||int64_t(w)*h>e->GetArrayLength(dst))return JNI_FALSE;
     Array<jintArray,jint> a(e,src),d(e,dst,0);if(!a.p||!d.p)return JNI_FALSE;
     return rowBands(e,h,threads,checkpoint,[&](int from,int to){ampy_optical_rows(a.p,d.p,w,h,iso,from,to);})?JNI_TRUE:JNI_FALSE;
 }

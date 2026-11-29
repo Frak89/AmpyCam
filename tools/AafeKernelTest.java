@@ -15,7 +15,45 @@ public final class AafeKernelTest {
             int wt=Math.max(1,Math.round(256*weight));merged[at]=blend(merged[at],c,wt/(float)(count+wt));weights[q]=(short)Math.min(65535,count+wt);used++;
         }return used;
     }
+    static float oy(int c){return .299f*(c>>16&255)+.587f*(c>>8&255)+.114f*(c&255);}
+    static int cl(float v){return Math.max(0,Math.min(255,Math.round(v)));}
+    static int optical(int[] a,int w,int h,int i,int j,int iso){
+        int at=j*w+i,center=a[at];if(i==0||j==0||i==w-1||j==h-1)return center;
+        int[] q={a[at-w],a[at+w],a[at-1],a[at+1]};
+        float l=oy(center),l1=oy(q[0]),l2=oy(q[1]),l3=oy(q[2]),l4=oy(q[3]);
+        float d=l-(l1+l2+l3+l4)*.25f,edge=Math.max(Math.abs(l1-l2),Math.abs(l3-l4));
+        float strength=iso>=1600?.16f:iso>=800?.22f:.30f,chroma=iso>=800?.36f:.16f;
+        float add=(edge>5&&Math.abs(d)>1.4f)?Math.max(-5,Math.min(5,d*strength)):0;
+        float r=center>>16&255,g=center>>8&255,b=center&255,rr=0,gg=0,bb=0,sum=0;
+        for(int p:q){float pl=oy(p),wt=Math.max(0,1-Math.abs(pl-l)/12f);rr+=((p>>16&255)-pl)*wt;gg+=((p>>8&255)-pl)*wt;bb+=((p&255)-pl)*wt;sum+=wt;}
+        if(sum>.25f){r+=chroma*(rr/sum-(r-l));g+=chroma*(gg/sum-(g-l));b+=chroma*(bb/sum-(b-l));}
+        return 0xff000000|cl(r+add)<<16|cl(g+add)<<8|cl(b+add);
+    }
+    static void filters(){
+        Random r=new Random(20261129);long count=0;
+        for(int h:new int[]{2,3,65,193,385}){
+            int w=129;int[] a=new int[w*h];
+            for(int i=0;i<a.length;i++){int v=r.nextInt(256);a[i]=0xff000000|v<<16|Math.max(0,Math.min(255,v+r.nextInt(17)-8))<<8|Math.max(0,Math.min(255,v+r.nextInt(17)-8));}
+            float[] edge=new float[a.length];
+            if(!NativeAafe.edgeNative(a,edge,w,h,0,0,w,h,6,()->{}))throw new AssertionError("Native edge failed");
+            AafeKernel.Cache cache=new AafeKernel.Cache(a,w,h,0,0,w,h,(w+191)/192+1,192,true,()->{});
+            if(!Arrays.equals(cache.edge,edge))throw new AssertionError("Edge cache mismatch");
+            for(int iso:new int[]{84,900,1800}){
+                int[] out=new int[a.length];
+                for(int y=0;y<h;y+=192){
+                    int end=Math.min(h,y+192),start=Math.max(0,y-1),stop=Math.min(h,end+1);
+                    int[] s=Arrays.copyOfRange(a,start*w,stop*w),d=new int[s.length];
+                    if(!NativeAafe.opticalNative(s,d,w,stop-start,iso,6,()->{}))throw new AssertionError("Optical stripe failed");
+                    System.arraycopy(d,(y-start)*w,out,y*w,(end-y)*w);
+                }
+                for(int j=0;j<h;j++)for(int i=0;i<w;i++)if(out[j*w+i]!=optical(a,w,h,i,j,iso))throw new AssertionError("Optical mismatch h="+h+" x="+i+" y="+j+" ISO="+iso);
+                count+=a.length;
+            }
+        }
+        System.out.println("Rust edge cache and optical stripe equivalence PASS: "+count+" optical pixels");
+    }
     public static void main(String[] args){
+        if(args.length>0&&args[0].equals("filters")){filters();return;}
         Random r=new Random(2026);long total=0,nativeTotal=0;
         for(int test=0;test<8;test++){
             int w=401+test,h=337+test,rw=w-2*(test%3),rh=h-2*(test%2),left=(w-rw)/2,top=(h-rh)/2,block=192,cols=(rw+block-1)/block+1,rows=(rh+block-1)/block+1;
