@@ -3,8 +3,6 @@ package it.ampy.ampycam;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.os.Build;
-import org.tensorflow.lite.Interpreter;
-import org.tensorflow.lite.nnapi.NnApiDelegate;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -134,7 +132,7 @@ final class LocalDetail {
         return out;
     }
     private static ByteBuffer model(Context c)throws Exception {return model(c,"detail.tflite");}
-    private static ByteBuffer model(Context c,String asset)throws Exception {
+    static ByteBuffer model(Context c,String asset)throws Exception {
         try(InputStream in=c.getAssets().open(asset);ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
             byte[] bytes=out.toByteArray();ByteBuffer b=ByteBuffer.allocateDirect(bytes.length).order(ByteOrder.nativeOrder());b.put(bytes);b.rewind();return b;
@@ -142,19 +140,16 @@ final class LocalDetail {
     }
     /** Single-threaded persistent neural guide. The camera ISP and UI GPU continue independently. */
     static final class LiveGuide {
-        private Interpreter net;
-        private NnApiDelegate delegate;
+        private Runner net;
         private boolean tried, cpuOnly;
         private long runs; private long millis;
         String status(){return runs==0?backend+" · 0":backend+" · "+runs+" / "+millis+"ms";}
         private float gain=.20f;
         String backend="CPU";
-        private final float[][][][] in=new float[1][TILE][TILE][1],out=new float[1][TILE][TILE][1];
+        private final ByteBuffer in=ByteBuffer.allocateDirect(TILE*TILE*4).order(ByteOrder.nativeOrder()),out=ByteBuffer.allocateDirect(TILE*TILE*4).order(ByteOrder.nativeOrder());
         private void init(Context c,boolean useNn)throws Exception {
-            Interpreter.Options opts=new Interpreter.Options().setNumThreads(2);
-            if(useNn){delegate=new NnApiDelegate();opts.addDelegate(delegate);}
-            net=new Interpreter(model(c),opts);
-            backend=useNn?"NNAPI*":"AI CPU";
+            net=RuntimeBridge.open(c,"detail.tflite",1,TILE,useNn,2);
+            backend=RuntimeBridge.label(useNn);
         }
         float evaluate(Context c,Bitmap bitmap,float ax,float ay){
             if(!tried){
@@ -165,26 +160,28 @@ final class LocalDetail {
             if(net==null)return gain;
             int w=bitmap.getWidth(),h=bitmap.getHeight();
             int left=Math.round(ax*(w-1))-TILE/2,top=Math.round(ay*(h-1))-TILE/2;
+            in.clear();out.clear();
             for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++)
-                in[0][j][i][0]=y(bitmap.getPixel(Math.max(0,Math.min(w-1,left+i)),Math.max(0,Math.min(h-1,top+j))))/255f;
+                in.putFloat(y(bitmap.getPixel(Math.max(0,Math.min(w-1,left+i)),Math.max(0,Math.min(h-1,top+j))))/255f);
+            in.rewind();
             try {
                 long start=android.os.SystemClock.elapsedRealtime();
                 net.run(in,out); runs++; millis=android.os.SystemClock.elapsedRealtime()-start;
                 double sum=0;
                 for(int j=4;j<TILE-4;j++)for(int i=4;i<TILE-4;i++){
-                    float d=out[0][j][i][0]-in[0][j][i][0];
+                    float d=out.getFloat((j*TILE+i)*4)-in.getFloat((j*TILE+i)*4);
                     if(Float.isFinite(d))sum+=Math.abs(d);
                 }
                 float measured=(float)(sum/(STEP*STEP));
                 float desired=Math.max(.10f,Math.min(.46f,.15f+measured*9f));
                 gain=.8f*gain+.2f*desired;
-            }catch(RuntimeException e){
+            }catch(Exception|LinkageError e){
                 close();
                 if(!cpuOnly){cpuOnly=true;try{init(c,false);}catch(Exception|LinkageError ignored){close();}}
             }
             return gain;
         }
-        void close(){if(net!=null){net.close();net=null;}if(delegate!=null){delegate.close();delegate=null;}backend="CPU";}
+        void close(){if(net!=null){net.close();net=null;}backend="CPU";}
     }
     private static final int NT=128,NH=8,NS=NT-2*NH,NP=NT*NT;
     private static final class NeuralTile {
@@ -204,7 +201,7 @@ final class LocalDetail {
         }
     }
     private static final class BatchStats {boolean protection=true;int executed,skipped,protectedTiles;long calls,invokeNs,changed;double absDelta;}
-    private interface Runner extends AutoCloseable {void run(ByteBuffer in,ByteBuffer out)throws Exception;void close();}
+    interface Runner extends AutoCloseable {void run(ByteBuffer in,ByteBuffer out)throws Exception;void close();}
     private static void runTiles(Runner net,java.util.List<NeuralTile> group,int batch,ByteBuffer in,ByteBuffer out,Bitmap dst,BatchStats stats)throws Exception{
         in.clear();out.clear();
         for(int i=0;i<batch;i++){float[] tile=group.get(Math.min(i,group.size()-1)).input;for(float v:tile)in.putFloat(v);}
@@ -226,20 +223,6 @@ final class LocalDetail {
         }
         group.clear();
     }
-    private static Runner legacyRunner(Context c,String asset,int batch,Interpreter.Options opts)throws Exception{
-        Interpreter net=new Interpreter(model(c,asset),opts);
-        try{
-            int[] shape={batch,NT,NT,1};
-            if(!java.util.Arrays.equals(net.getInputTensor(0).shape(),shape))net.resizeInput(0,shape);
-            net.allocateTensors();
-            if(!java.util.Arrays.equals(net.getInputTensor(0).shape(),shape)||!java.util.Arrays.equals(net.getOutputTensor(0).shape(),shape))throw new IllegalStateException("Unexpected neural shape");
-            return new Runner(){public void run(ByteBuffer in,ByteBuffer out){net.run(in,out);}public void close(){net.close();}};
-        }catch(Exception|Error e){net.close();throw e;}
-    }
-    private static Runner modernRunner(Context c,String asset,int batch,boolean gpu)throws Exception{
-        ModernDetail engine=new ModernDetail(c,asset,batch*NP,gpu);
-        return new Runner(){public void run(ByteBuffer in,ByteBuffer out)throws Exception{engine.run(in,out);}public void close(){engine.close();}};
-    }
     static Bitmap neural(Context c,Bitmap b,ImageSaver.Opts o) {
         final int w=b.getWidth(),h=b.getHeight(),total=((w+NS-1)/NS)*((h+NS-1)/NS);o.neuralTotal=total;
         int requested=Math.max(1,Math.min(16,o.requestedBatch));if(requested>=16)requested=16;else if(requested>=8)requested=8;else if(requested>=4)requested=4;else if(requested>=2)requested=2;else requested=1;
@@ -247,21 +230,18 @@ final class LocalDetail {
         // Try requested size first, then smaller validated sizes; NNAPI and CPU are independent fallback paths.
         java.util.List<Integer> attempts=new java.util.ArrayList<>();
         for(int n=requested;n>=1;n/=2){
-            // +100 modern GPU, +200 modern CPU, positive legacy NNAPI, negative legacy CPU.
-            if(o.debugBackend==1||o.aiBackend==1){attempts.add(200+n);attempts.add(-n);}
-            else if(o.debugBackend==2||o.aiBackend==2){if(Build.VERSION.SDK_INT>=28)attempts.add(n);attempts.add(-n);}
-            else {attempts.add(100+n);if(Build.VERSION.SDK_INT>=28)attempts.add(n);attempts.add(200+n);attempts.add(-n);}
+            if(o.debugBackend!=1&&o.aiBackend!=1&&Build.VERSION.SDK_INT>=28)attempts.add(n);
+            attempts.add(-n);
         }
         for(int option:attempts){
-            boolean modern=option>=100,modernGpu=option>=100&&option<200,use=option>0&&!modern;int batch=modern?option%100:Math.abs(option);
-            String asset=batch==1?"detail_pro.tflite":modern?"detail_pro_fixed"+batch+".tflite":"detail_pro_batch"+batch+".tflite";
+            boolean use=option>0;int batch=Math.abs(option);
+            String asset=RuntimeBridge.asset(batch);
             if(batch>1){try(InputStream check=c.getAssets().open(asset)){}catch(java.io.IOException missing){continue;}}
-            NnApiDelegate d=null;Bitmap dst=null;
+            Bitmap dst=null;
             long started=android.os.SystemClock.elapsedRealtime();
             try{
-                Interpreter.Options opts=new Interpreter.Options().setNumThreads(o.performance==2?Math.min(6,Runtime.getRuntime().availableProcessors()):o.performance==1?3:2);
-                if(use){NnApiDelegate.Options nn=new NnApiDelegate.Options();nn.setUseNnapiCpu(false);d=new NnApiDelegate(nn);opts.addDelegate(d);}
-                try(Runner net=modern?modernRunner(c,asset,batch,modernGpu):legacyRunner(c,asset,batch,opts)){
+                int threads=o.performance==2?Math.min(6,Runtime.getRuntime().availableProcessors()):o.performance==1?3:2;
+                try(Runner net=RuntimeBridge.open(c,asset,batch,NT,use,threads)){
 
                     dst=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
                     ByteBuffer in=ByteBuffer.allocateDirect(batch*NP*4).order(ByteOrder.nativeOrder());
@@ -278,14 +258,14 @@ final class LocalDetail {
                     o.neuralTiles=stats.executed;o.neuralSkipped=stats.skipped;o.neuralProtected=stats.protectedTiles;o.neuralMs=android.os.SystemClock.elapsedRealtime()-started;
                     o.neuralMean=(float)(stats.absDelta/((long)w*h));o.neuralChanged=stats.changed;o.neuralBatch=batch;o.neuralCalls=stats.calls;
                     o.neuralInvokeMs=stats.invokeNs/1_000_000L;o.neuralPrepMs=Math.max(0,o.neuralMs-o.neuralInvokeMs);
-                    o.detailBackend=stats.executed==0?"adaptive no neural tiles":modern?(modernGpu?"LiteRT CompiledModel GPU requested batch ":"LiteRT CompiledModel CPU batch ")+batch:use?"NNAPI legacy batch "+batch+" (actual TPU unverified)":"TFLite Pro CPU batch "+batch;
+                    o.detailBackend=stats.executed==0?"adaptive no neural tiles":RuntimeBridge.label(use)+" batch "+batch;
                     Bitmap result=dst;dst=null;return result;
                 }
             }catch(Exception|LinkageError|OutOfMemoryError ex){
                 if(ex instanceof FusionService.Cancelled)throw (FusionService.Cancelled)ex;
-                android.util.Log.w("AmpyCam2","Neural fallback "+(modern?(modernGpu?"LiteRT GPU":"LiteRT CPU"):use?"NNAPI":"CPU")+" batch "+batch,ex);
+                android.util.Log.w("AmpyCam2","Neural fallback "+RuntimeBridge.label(use)+" batch "+batch,ex);
                 o.neuralError=ex.getClass().getSimpleName();
-            }finally{if(dst!=null)dst.recycle();if(d!=null)d.close();}
+            }finally{if(dst!=null)dst.recycle();}
         }
         return b;
     }

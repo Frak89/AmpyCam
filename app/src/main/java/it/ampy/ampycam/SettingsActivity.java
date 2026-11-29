@@ -153,7 +153,7 @@ public class SettingsActivity extends Activity {
         section("PERFORMANCE");
         toggle("aafe","AAFE · Adaptive Fusion Engine","Cache contorni, campo di moto separabile e fusione parallela. OFF = algoritmo precedente per confronto.",true);
         choice("PROFILO",new String[]{"ENERGY SAVER","BALANCED","MAXIMUM PERFORMANCE · default"},p.i("performance",2),i->p.put("performance",i));
-        choice("MOTORE IA",new String[]{"AUTO · LiteRT GPU / fallback","LiteRT CPU","NNAPI legacy"},p.i("aiBackend",0),i->p.put("aiBackend",i));
+        choice("MOTORE IA",new String[]{RuntimeBridge.modern()?"AUTO · LiteRT GPU / CPU":"AUTO · NNAPI / CPU",RuntimeBridge.modern()?"LiteRT CPU":"TFLite CPU",RuntimeBridge.modern()?"GPU richiesto (fallback CPU)":"NNAPI richiesto (fallback CPU)"},p.i("aiBackend",0),i->p.put("aiBackend",i));
         LinearLayout job=card();job.addView(text("CODA FUSION · PAUSA / RIPRENDI / ANNULLA",13,th.accent,true));job.setOnClickListener(v->FusionService.showControls(this));
         section("DEBUG / BENCHMARK · TILE ENGINE");
         int[] bs={1,2,4,8,16};int bi=2;for(int i=0;i<bs.length;i++)if(bs[i]==p.i("requestedBatch",4))bi=i;
@@ -161,7 +161,7 @@ public class SettingsActivity extends Activity {
         toggle("debugEnabled","Abilita modalità debug","Produce file diagnostici separati; non altera gli originali.",false);
         toggle("debugBenchmark","Benchmark automatico al prossimo scatto Fusion","Stessa immagine, tutti i batch selezionati, quattro quadranti sequenziali e report ZIP.",false);
         choice("SUITE BENCHMARK",new String[]{"1 · 2 · 4 · 8 · 16","4 · 8 · 16","1 · 4","Solo batch selezionato"},p.i("debugSuite",0),i->p.put("debugSuite",i));
-        choice("BACKEND TEST",new String[]{"AUTO · LiteRT GPU / NNAPI / CPU","Solo CPU","NNAPI legacy (fallback CPU)"},p.i("debugBackend",0),i->p.put("debugBackend",i));
+        choice("BACKEND TEST",new String[]{RuntimeBridge.modern()?"AUTO · LiteRT GPU / CPU":"AUTO · NNAPI / CPU","Solo CPU",RuntimeBridge.modern()?"GPU richiesto (fallback CPU)":"NNAPI richiesto (fallback CPU)"},p.i("debugBackend",0),i->p.put("debugBackend",i));
         toggle("debugCollage","Collage 2×2 senza stitching","Quadranti incollati senza feathering né uniformazione finale.",true);
         toggle("debugQuadrants","Salva quadranti interi separati","PNG senza perdita nel report ZIP; maggiore spazio.",false);
         toggle("debugBorders","Mostra linee griglia","Linee diagnostiche solo sul collage esportato.",false);

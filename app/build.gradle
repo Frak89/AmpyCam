@@ -11,6 +11,11 @@ android {
         versionCode 25
         versionName '2.0.0-beta.18'
     }
+    flavorDimensions "runtime"
+    productFlavors {
+        modern { dimension "runtime" }
+        legacy { dimension "runtime" }
+    }
     // Stable signing only through GitHub Actions secrets. Never commit a keystore.
     if (System.getenv('AMPYCAM_KEYSTORE_PATH') != null) {
         signingConfigs {
@@ -37,13 +42,9 @@ android {
 }
 
 dependencies {
-    // LiteRT Play services provides the shared org.tensorflow.lite API.
-    // Keep the legacy native Interpreter implementation for NNAPI compatibility,
-    // but do not package a second copy of its Java API.
-    implementation('org.tensorflow:tensorflow-lite:2.16.1') {
-        exclude group: 'org.tensorflow', module: 'tensorflow-lite-api'
-    }
-    implementation 'com.google.android.gms:play-services-litert:17.0.0'
+    // Never bundle the incompatible runtime API families in one APK.
+    modernImplementation 'com.google.android.gms:play-services-litert:17.0.0'
+    legacyImplementation 'org.tensorflow:tensorflow-lite:2.16.1'
     implementation 'androidx.media3:media3-transformer:1.5.1'
     implementation 'androidx.media3:media3-effect:1.5.1'
 }
