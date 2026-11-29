@@ -16,7 +16,7 @@ public final class AafeKernelTest {
         }return used;
     }
     public static void main(String[] args){
-        Random r=new Random(2026);long total=0;
+        Random r=new Random(2026);long total=0,nativeTotal=0;
         for(int test=0;test<8;test++){
             int w=401+test,h=337+test,rw=w-2*(test%3),rh=h-2*(test%2),left=(w-rw)/2,top=(h-rh)/2,block=192,cols=(rw+block-1)/block+1,rows=(rh+block-1)/block+1;
             int[] ref=new int[w*h],src=new int[w*h];for(int i=0;i<ref.length;i++){int v=r.nextInt(256);ref[i]=0xff000000|v<<16|v<<8|v;int n=Math.max(0,Math.min(255,v+r.nextInt(41)-20));src[i]=0xff000000|n<<16|n<<8|n;}
@@ -28,8 +28,14 @@ public final class AafeKernelTest {
                 int n=AafeKernel.merge(c,src,actual,aw,dx,dy,cols,rows,block,threads,()->{});
                 if(n!=count||!Arrays.equals(expected,actual)||!Arrays.equals(ew,aw))throw new AssertionError("AAFE mismatch case "+test+" cache="+cache+" threads="+threads);
                 total+=rw*(long)rh;
+                if(!NativeAafe.available)throw new AssertionError("Native library not loaded");
+                int[] nativePixels=ref.clone();short[] nw=new short[rw*rh];Arrays.fill(nw,(short)256);
+                int nc=NativeAafe.merge(c,src,nativePixels,nw,dx,dy,cols,rows,block,threads,()->{});
+                if(nc!=count||!Arrays.equals(expected,nativePixels)||!Arrays.equals(ew,nw))throw new AssertionError("Native mismatch case "+test+" cache="+cache+" threads="+threads);
+                nativeTotal+=rw*(long)rh;
             }
         }
         System.out.println("AAFE pixel/weight equivalence PASS: "+total+" compared pixel positions");
+        System.out.println("C++20 JNI exact pixel/weight equivalence PASS: "+nativeTotal+" compared positions");
     }
 }

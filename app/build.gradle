@@ -5,11 +5,12 @@ android {
     namespace 'it.ampy.ampycam'
     compileSdk 36
     defaultConfig {
-        applicationId 'it.ampy.ampycam2'
+        applicationId 'it.ampy.ampycam3.nativeapp'
+        ndk { abiFilters 'arm64-v8a' }
         minSdk 26
         targetSdk 36
-        versionCode 25
-        versionName '2.0.0-beta.18'
+        versionCode 1
+        versionName '3.0.0-native-alpha.1'
     }
     flavorDimensions "runtime"
     productFlavors {

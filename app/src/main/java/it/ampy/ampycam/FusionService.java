@@ -105,12 +105,12 @@ public final class FusionService extends Service {
         instance=this;
         if(intent!=null&&intent.getAction()!=null)control(intent.getLongExtra("job",-1),intent.getAction());
         NotificationManager nm=getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL,"AmpyCam2 Fusion",NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL,"AmpyCam3 Native Fusion",NotificationManager.IMPORTANCE_LOW));
         Status s=status;
         try{
             Notification n=notification(s);
             if(Build.VERSION.SDK_INT>=35)startForeground(RUNNING,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING);else startForeground(RUNNING,n);
-            if(isBusy()){PowerManager pm=getSystemService(PowerManager.class);if(wake==null){wake=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"AmpyCam2:Fusion");wake.setReferenceCounted(false);}if(!wake.isHeld())wake.acquire(30*60*1000L);}
+            if(isBusy()){PowerManager pm=getSystemService(PowerManager.class);if(wake==null){wake=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"AmpyCam3 Native:Fusion");wake.setReferenceCounted(false);}if(!wake.isHeld())wake.acquire(30*60*1000L);}
             render();
         }catch(RuntimeException e){android.util.Log.w(TAG,"Foreground unavailable",e);stopSelf();}
         return START_NOT_STICKY;
@@ -122,7 +122,7 @@ public final class FusionService extends Service {
         Intent open=new Intent(this,CameraActivity.class);
         PendingIntent pi=PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         boolean running=isBusy();
-        Notification.Builder b=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_camera).setContentTitle("AmpyCam2 · Fusion").setContentText(s==null?"Preparazione":s.percent+"% · "+s.stage+" · coda "+waiting()).setContentIntent(pi).setOnlyAlertOnce(true).setOngoing(running).setAutoCancel(!running);
+        Notification.Builder b=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_camera).setContentTitle("AmpyCam3 Native · Fusion").setContentText(s==null?"Preparazione":s.percent+"% · "+s.stage+" · coda "+waiting()).setContentIntent(pi).setOnlyAlertOnce(true).setOngoing(running).setAutoCancel(!running);
         if(running&&s!=null){b.setProgress(100,s.percent,false);Job j; synchronized(FusionService.class){j=JOBS.get(s.id);}
             if(j!=null&&j.submitted){b.addAction(0,j.paused?"Riprendi":"Pausa",action(j.id,j.paused?"resume":"pause",1));b.addAction(0,"Annulla",action(j.id,"cancel",2));}}
         return b.build();

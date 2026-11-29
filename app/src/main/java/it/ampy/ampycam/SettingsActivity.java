@@ -150,7 +150,8 @@ public class SettingsActivity extends Activity {
         toggle("mirrorFront", "Specchia le foto della fotocamera frontale", null, true);
         toggle("faces", "Rilevamento volti (AF + Ritratto)", null, true);
 
-        section("PERFORMANCE");
+        section("PERFORMANCE · NATIVE");
+        toggle("nativeAafe","Motore AAFE C++20 nativo","ON: accumulo C++ ARM64; OFF: Java AAFE per confronto. Richiede AAFE attivo.",true);
         toggle("aafe","AAFE · Adaptive Fusion Engine","Cache contorni, campo di moto separabile e fusione parallela. OFF = algoritmo precedente per confronto.",true);
         choice("PROFILO",new String[]{"ENERGY SAVER","BALANCED","MAXIMUM PERFORMANCE · default"},p.i("performance",2),i->p.put("performance",i));
         choice("MOTORE IA",new String[]{RuntimeBridge.modern()?"AUTO · LiteRT GPU / CPU":"AUTO · NNAPI / CPU",RuntimeBridge.modern()?"LiteRT CPU":"TFLite CPU",RuntimeBridge.modern()?"GPU richiesto (fallback CPU)":"NNAPI richiesto (fallback CPU)"},p.i("aiBackend",0),i->p.put("aiBackend",i));
@@ -207,7 +208,7 @@ public class SettingsActivity extends Activity {
         section("AGGIORNAMENTI");
         toggle("autoUpdate","Auto update GitHub","Controllo e download automatici su Wi-Fi, firma verificata.",true);
         toggle("autoInstall","Installazione automatica","Quando Android lo consente, aggiorna l’app senza conferma aggiuntiva. Non durante Fusion o video.",true);
-        LinearLayout update=card();update.addView(text("CONTROLLA AGGIORNAMENTI ORA",14,th.accent,true));update.setOnClickListener(v->AutoUpdate.check(this,true));
+        LinearLayout update=card();update.addView(text("CONTROLLA AGGIORNAMENTI ORA",14,th.accent,true));update.setOnClickListener(v->new AlertDialog.Builder(this).setMessage("AmpyCam3 Native: APK sperimentale dal ramo ampycam3-native. Aggiornamento automatico disabilitato.").setPositiveButton("OK",null).show());
         section("ABOUT");
         String ver = "?";
         try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }

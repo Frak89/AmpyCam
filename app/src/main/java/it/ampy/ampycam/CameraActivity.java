@@ -259,7 +259,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
         startAnalysis();
         loadLastMedia();
         fusionUi.removeCallbacks(fusionPoll);fusionUi.post(fusionPoll);
-        AutoUpdate.check(this,false);
+        // Native preview has an independent package; no AmpyCam3 Native auto-update.
     }
 
     @Override protected void onPause() {
@@ -1253,7 +1253,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             shot.frames.add(new long[]{0, 0});
         }
         ImageSaver.Opts o = new ImageSaver.Opts();
-        o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = shot.jpegQ; o.losslessMaster=pr.b("losslessMaster",false);o.testWatermark=pr.b("testWatermark",false);o.neuralMode=pr.i("neuralMode",0);o.fullSr=pr.b("fullSr",false);o.zoomSr=pr.b("zoomSr",true);o.opticalRestore=pr.b("opticalRestore",true);o.requestedBatch=pr.i("requestedBatch",4);o.performance=pr.i("performance",2);o.aafe=pr.b("aafe",true);o.aiBackend=pr.i("aiBackend",0);o.debugEnabled=pr.b("debugEnabled",false);o.debugCollage=pr.b("debugCollage",true);o.debugQuadrants=pr.b("debugQuadrants",false);o.debugBorders=pr.b("debugBorders",false);o.debugLabels=pr.b("debugLabels",true);o.debugOverlap=pr.i("debugOverlap",0);o.debugBenchmark=pr.b("debugBenchmark",false);o.debugSuite=pr.i("debugSuite",0);o.debugFull=pr.b("debugFull",false);o.debugNeural=pr.b("debugNeural",true);o.debugProtection=pr.b("debugProtection",true);o.debugFeedback=pr.b("debugFeedback",true);o.debugVulkan=pr.b("debugVulkan",true);o.debugOptical=pr.b("debugOptical",true);o.debugBackend=pr.i("debugBackend",0); o.dial = CamState.DIAL[d];
+        o.style = st.style; o.aspect = CamState.ASPECT[st.aspect]; o.quality = shot.jpegQ; o.losslessMaster=pr.b("losslessMaster",false);o.testWatermark=pr.b("testWatermark",false);o.neuralMode=pr.i("neuralMode",0);o.fullSr=pr.b("fullSr",false);o.zoomSr=pr.b("zoomSr",true);o.opticalRestore=pr.b("opticalRestore",true);o.requestedBatch=pr.i("requestedBatch",4);o.performance=pr.i("performance",2);o.aafe=pr.b("aafe",true);o.nativeAafe=pr.b("nativeAafe",true);o.aiBackend=pr.i("aiBackend",0);o.debugEnabled=pr.b("debugEnabled",false);o.debugCollage=pr.b("debugCollage",true);o.debugQuadrants=pr.b("debugQuadrants",false);o.debugBorders=pr.b("debugBorders",false);o.debugLabels=pr.b("debugLabels",true);o.debugOverlap=pr.i("debugOverlap",0);o.debugBenchmark=pr.b("debugBenchmark",false);o.debugSuite=pr.i("debugSuite",0);o.debugFull=pr.b("debugFull",false);o.debugNeural=pr.b("debugNeural",true);o.debugProtection=pr.b("debugProtection",true);o.debugFeedback=pr.b("debugFeedback",true);o.debugVulkan=pr.b("debugVulkan",true);o.debugOptical=pr.b("debugOptical",true);o.debugBackend=pr.i("debugBackend",0); o.dial = CamState.DIAL[d];
         o.portrait = st.mode == CamState.M_PORTRAIT; o.blur = st.portraitBlur;
         o.mirror = info.front && pr.b("mirrorFront", true);
         o.extraZoom = extraZoom(); o.requestedZoom = zoom; o.enhance = zoom >= 5f;
@@ -1414,7 +1414,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
             o.flashBurst=shot.flashBurst;o.flashFired=shot.flashFired;o.flashReported=shot.flashReported;o.cameraId=shot.cameraId;o.physicalId=shot.physicalId;
             FusionService.submit(getApplicationContext(),shot.id,batch,o,fileNoFor(shot,0));
         }catch(Exception|OutOfMemoryError ex){
-            android.util.Log.e("AmpyCam2","Fusion handoff",ex);
+            android.util.Log.e("AmpyCam3 Native","Fusion handoff",ex);
             batch.frames.clear();FusionService.fail(getApplicationContext(),shot.id,"ACQUISIZIONE FALLITA · "+ex.getClass().getSimpleName(),batch.original);
         }finally{
             ui.post(()->{if(activeFusion==shot){if(fusionDeadline!=null)fusionTimer.removeCallbacks(fusionDeadline);fusionDeadline=null;activeFusion=null;fusionBusy=false;fusionReport="FUSION · BACKGROUND";}});
@@ -1434,7 +1434,7 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                     boolean stored=batch.add(jpeg);
                     int received=++batch.received;FusionService.captureProgress(getApplicationContext(),shot.id,received,batch.expected);ui.post(()->fusionReport="FUSION "+received+"/"+batch.expected+" · RAM");
                     if(!stored||received>=batch.expected){if(!stored)eng.cancelSequence(shot);finishFusion(shot);}
-                }catch(Exception|OutOfMemoryError ex){android.util.Log.e("AmpyCam2","Burst",ex);eng.cancelSequence(shot);finishFusion(shot);}
+                }catch(Exception|OutOfMemoryError ex){android.util.Log.e("AmpyCam3 Native","Burst",ex);eng.cancelSequence(shot);finishFusion(shot);}
             });
             return;
         }
@@ -1539,8 +1539,8 @@ public class CameraActivity extends Activity implements CameraEngine.Callback, S
                 boolean video = k == 1;
                 Uri coll = video ? android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI : android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
                 String sel; String[] args;
-                if (Build.VERSION.SDK_INT >= 29) { sel = android.provider.MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?"; args = new String[]{"DCIM/AmpyCam2%"}; }
-                else { sel = android.provider.MediaStore.MediaColumns.DATA + " LIKE ?"; args = new String[]{"%/DCIM/AmpyCam2/%"}; }
+                if (Build.VERSION.SDK_INT >= 29) { sel = android.provider.MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?"; args = new String[]{"DCIM/AmpyCam3 Native%"}; }
+                else { sel = android.provider.MediaStore.MediaColumns.DATA + " LIKE ?"; args = new String[]{"%/DCIM/AmpyCam3 Native/%"}; }
                 String[] cols = {android.provider.MediaStore.MediaColumns._ID, android.provider.MediaStore.MediaColumns.DATE_ADDED, android.provider.MediaStore.MediaColumns.MIME_TYPE};
                 try (android.database.Cursor c = getContentResolver().query(coll, cols, sel, args, android.provider.MediaStore.MediaColumns.DATE_ADDED + " DESC")) {
                     while (c != null && c.moveToNext()) {

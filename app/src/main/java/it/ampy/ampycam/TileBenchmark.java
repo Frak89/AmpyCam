@@ -23,7 +23,7 @@ import java.util.zip.ZipOutputStream;
 /** Experimental independent 2x2 quadrants. No stitching or final global adjustment.
  * All tests use the exact same pre-neural raster and capture metadata. */
 final class TileBenchmark {
-    private static final String TAG="AmpyCam2";
+    private static final String TAG="AmpyCam3 Native";
     private static final class Metrics {
         float edge,mean,mae; double mse;
     }
@@ -111,7 +111,7 @@ final class TileBenchmark {
         if(Build.VERSION.SDK_INT>=29){
             ContentValues v=new ContentValues();
             v.put(MediaStore.MediaColumns.DISPLAY_NAME,name);v.put(MediaStore.MediaColumns.MIME_TYPE,"application/zip");
-            v.put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/AmpyCam2");v.put(MediaStore.MediaColumns.IS_PENDING,1);
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/AmpyCam3 Native");v.put(MediaStore.MediaColumns.IS_PENDING,1);
             Uri u=c.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
             if(u==null)throw new IOException("Download insert failed");
             try{try(OutputStream out=c.getContentResolver().openOutputStream(u,"w");InputStream in=new FileInputStream(file)){
@@ -120,7 +120,7 @@ final class TileBenchmark {
                 return u;
             }catch(Exception e){c.getContentResolver().delete(u,null,null);throw e;}
         }
-        File dir=new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),"AmpyCam2");if(!dir.exists()&&!dir.mkdirs())throw new IOException("Downloads");
+        File dir=new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),"AmpyCam3 Native");if(!dir.exists()&&!dir.mkdirs())throw new IOException("Downloads");
         File out=new File(dir,name);try(InputStream in=new FileInputStream(file);OutputStream os=new FileOutputStream(out)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)os.write(b,0,n);}
         return Uri.fromFile(out);
     }
@@ -134,7 +134,7 @@ final class TileBenchmark {
         File temp=File.createTempFile("ampy_bench_",".zip",c.getCacheDir());
         long start=now();int done=0,planned=batches.length*4,failed=0;String stopped="complete";
         StringBuilder csv=new StringBuilder("requested_batch;actual_batch;quadrant;row;col;backend;tiles;total_tiles;skipped;protected;calls;neural_ms;invoke_ms;prep_ms;optical_ms;gpu_ms;compute_ms;heap_before;heap_after;battery_temp_before;battery_temp_after;thermal_before;thermal_after;edge_before;edge_after;luma_delta;luma_mae;luma_mse;fallback;status\n");
-        StringBuilder summary=new StringBuilder("AmpyCam2 Beta 18 benchmark\nSame pre-neural Fusion raster for all tests. Raw quadrant placement; NO stitching, feathering or global uniformization.\n")
+        StringBuilder summary=new StringBuilder("AmpyCam3 Native 0.1 benchmark\nSame pre-neural Fusion raster for all tests. Raw quadrant placement; NO stitching, feathering or global uniformization.\n")
             .append("model=").append(Build.MODEL).append(" Android=").append(Build.VERSION.SDK_INT).append(" resolution=").append(w).append("x").append(h)
             .append(" zoom=").append(parent.requestedZoom).append(" ISO=").append(parent.sourceIso).append(" frames=").append(parent.fused).append("/").append(parent.receivedFrames).append("/").append(parent.requestedFrames)
             .append(" camera=").append(parent.cameraId).append(" physical=").append(parent.physicalId).append(" SR=").append(parent.drizzle)

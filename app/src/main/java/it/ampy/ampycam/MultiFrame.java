@@ -175,7 +175,7 @@ final class MultiFrame {
             coverage=covered/(float)out.length;return Bitmap.createBitmap(out,ow,oh,Bitmap.Config.ARGB_8888);
         }
     }
-    static Fused merge(List<byte[]> frames,float zoom,java.util.function.IntConsumer progress,boolean aafe,int threads){
+    static Fused merge(List<byte[]> frames,float zoom,java.util.function.IntConsumer progress,boolean aafe,boolean nativeAafe,int threads){
         if(frames.isEmpty())throw new IllegalArgumentException("No frames");
         final float originalZoom=zoom;
         final float fraction=zoom>=2f?Math.min(1f,Math.max(.24f,2.4f/zoom)):1f;
@@ -194,7 +194,7 @@ final class MultiFrame {
         int[] merged=pixels.clone(); short[] weights=new short[rw*rh]; java.util.Arrays.fill(weights,(short)256);
         int cw=Math.max(1,Math.round(w/Math.max(1f,zoom))),ch=Math.max(1,Math.round(h/Math.max(1f,zoom)));
         Drizzle sr=Math.max(cw,ch)<=768&&Math.min(cw,ch)>=4?new Drizzle(pixels,w,h,cw,ch):null;
-        AafeKernel.Cache cache=null;
+        AafeKernel.Cache cache=null;boolean usedNative=false,usedJava=false;
         if(aafe){stageStart=android.os.SystemClock.elapsedRealtime();Runtime rt=Runtime.getRuntime();long free=rt.maxMemory()-(rt.totalMemory()-rt.freeMemory());boolean edgeCache=free>4L*rw*rh+96L*1024*1024;
             cache=new AafeKernel.Cache(pixels,w,h,left,top,rw,rh,(rw+191)/192+1,192,edgeCache,FusionService::checkpoint);cacheMs=android.os.SystemClock.elapsedRealtime()-stageStart;}
         Grid a=grids.get(best);int accepted=1,localAligned=0;float phaseDiversity=0;
@@ -220,7 +220,10 @@ final class MultiFrame {
                 if(tested==0||consistent*2<tested)continue;
                 LocalField field=new LocalField(pixels,src,w,h,left,top,rw,rh,sx,sy);localAligned+=field.refined;
                 registrationMs+=android.os.SystemClock.elapsedRealtime()-stageStart;stageStart=android.os.SystemClock.elapsedRealtime();
-                if(cache!=null)used=AafeKernel.merge(cache,src,merged,weights,field.dx,field.dy,field.cols,field.rows,field.block,threads,FusionService::checkpoint);
+                if(cache!=null){
+                    int n=nativeAafe?NativeAafe.merge(cache,src,merged,weights,field.dx,field.dy,field.cols,field.rows,field.block,threads,FusionService::checkpoint):-1;
+                    if(n>=0){used=n;usedNative=true;}else{used=AafeKernel.merge(cache,src,merged,weights,field.dx,field.dy,field.cols,field.rows,field.block,threads,FusionService::checkpoint);usedJava=true;}
+                }
                 else for(int j=0;j<rh;j++)for(int i=0;i<rw;i++){if(i==0&&(j&31)==0)FusionService.checkpoint();
                     double x=i+left+field.x(i,j),y=j+top+field.y(i,j);
                     if(x<0||x>=w-1||y<0||y>=h-1)continue;
@@ -240,7 +243,7 @@ final class MultiFrame {
         progress.accept(94);Fused out=new Fused();out.reference=frames.get(best);out.samples.addAll(samples);out.count=accepted;out.sourceW=cw;out.sourceH=ch;out.registrationW=w;out.registrationH=h;out.localAligned=localAligned;out.phaseDiversity=phaseDiversity/Math.max(1,accepted-1);
         if(sr!=null&&accepted>=2&&sr.diverse){out.bitmap=sr.finish(merged);out.superResolved=true;out.coverage=sr.coverage;}
         else out.bitmap=Bitmap.createBitmap(merged,(h-ch)/2*w+(w-cw)/2,w,cw,ch,Bitmap.Config.ARGB_8888);
-        out.preCropped=true;out.engine=cache==null?"legacy":cache.edge!=null?"AAFE cached":"AAFE low-memory";out.cacheMs=cacheMs;out.decodeMs=decodeMs;out.registrationMs=registrationMs;out.accumulateMs=accumulateMs;out.threads=cache==null?1:threads;
+        out.preCropped=true;out.engine=cache==null?"legacy":(usedNative?(usedJava?"AAFE mixed C++/Java":"AAFE C++20"):"AAFE Java")+(cache.edge!=null?" cached":" low-memory");out.cacheMs=cacheMs;out.decodeMs=decodeMs;out.registrationMs=registrationMs;out.accumulateMs=accumulateMs;out.threads=cache==null?1:threads;
         progress.accept(100);return out;
     }
 }
